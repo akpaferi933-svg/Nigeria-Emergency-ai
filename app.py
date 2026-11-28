@@ -13,6 +13,98 @@ from sklearn.preprocessing import LabelEncoder
 from streamlit_geolocation import streamlit_geolocation
 import re
 import streamlit as st
+import math
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calculate distance in kilometers between two GPS points."""
+    r = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    )
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def check_location_mismatch(
+    gps_lat: float | None,
+    gps_lon: float | None,
+    selected_state: str,
+    selected_lga: str | None,
+    geo_df: pd.DataFrame | None = None,
+    max_distance_km: float = 85.0,
+) -> dict:
+    """Compare locked device GPS against selected State/LGA."""
+    if gps_lat is None or gps_lon is None:
+        return {
+            "status": "NO_GPS",
+            "is_mismatch": False,
+            "distance_km": None,
+            "message": "GPS not locked yet—unable to cross-check physical location.",
+        }
+
+    if geo_df is None or geo_df.empty or not selected_state:
+        return {
+            "status": "UNCHECKED",
+            "is_mismatch": False,
+            "distance_km": None,
+            "message": "Location reference data unavailable for automatic mismatch check.",
+        }
+
+    # Normalize column names safely in case geo_master.csv uses slightly different casing
+    cols = {c.lower(): c for c in geo_df.columns}
+    state_col = cols.get("state")
+    lga_col = cols.get("lga")
+    lat_col = cols.get("lat") or cols.get("latitude")
+    lon_col = cols.get("lon") or cols.get("lng") or cols.get("longitude")
+
+    if not (state_col and lat_col and lon_col):
+        return {
+            "status": "UNCHECKED",
+            "is_mismatch": False,
+            "distance_km": None,
+            "message": "Missing state/lat/lon columns in geo reference table.",
+        }
+
+    subset = geo_df[geo_df[state_col].astype(str).str.strip().str.lower() == selected_state.strip().lower()]
+    if selected_lga and lga_col:
+        lga_matches = subset[subset[lga_col].astype(str).str.strip().str.lower() == selected_lga.strip().lower()]
+        if not lga_matches.empty:
+            subset = lga_matches
+            max_distance_km = min(max_distance_km, 45.0)
+
+    if subset.empty:
+        return {
+            "status": "UNCHECKED",
+            "is_mismatch": False,
+            "distance_km": None,
+            "message": f"No reference coordinates found for {selected_state}.",
+        }
+
+    ref_lat = float(pd.to_numeric(subset[lat_col], errors="coerce").mean())
+    ref_lon = float(pd.to_numeric(subset[lon_col], errors="coerce").mean())
+    dist = round(haversine_km(float(gps_lat), float(gps_lon), ref_lat, ref_lon), 1)
+
+    if dist > max_distance_km:
+        return {
+            "status": "MISMATCH_FLAGGED",
+            "is_mismatch": True,
+            "distance_km": dist,
+            "message": (
+                f"Location Mismatch Flagged: GPS ({gps_lat:.4f}, {gps_lon:.4f}) is ~{dist} km "
+                f"from {selected_lga or selected_state} ({selected_state})."
+            ),
+        }
+
+    return {
+        "status": "MATCHED",
+        "is_mismatch": False,
+        "distance_km": dist,
+        "message": f"Location Verified: GPS aligns (~{dist} km) with {selected_lga or selected_state}.",
+    }
 
 # Sample/demo records for testing UI & photo verification flow before connecting a live API.
 # Replace or supplement with a live API call (using st.secrets["NIN_API_KEY"]) in production.
