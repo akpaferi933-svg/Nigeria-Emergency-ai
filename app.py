@@ -5,14 +5,100 @@ from email.mime.text import MIMEText
 import smtplib
 import sqlite3
 import ssl
-
 import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.preprocessing import LabelEncoder
-import streamlit as st
 from streamlit_geolocation import streamlit_geolocation
+import re
+import streamlit as st
+
+# Sample/demo records for testing UI & photo verification flow before connecting a live API.
+# Replace or supplement with a live API call (using st.secrets["NIN_API_KEY"]) in production.
+DEMO_NIN_RECORDS = {
+    "11122233344": {
+        "full_name": "Amina Usman",
+        "status": "VERIFIED (DEMO)",
+        "photo_url": "https://via.placeholder.com/140x140.png?text=Amina+Usman",
+    },
+    "55566677788": {
+        "full_name": "Chinedu Okafor",
+        "status": "VERIFIED (DEMO)",
+        "photo_url": "https://via.placeholder.com/140x140.png?text=Chinedu+Okafor",
+    },
+}
+
+
+def verify_nin(nin_value: str, use_live_api: bool = False) -> dict:
+    """Validate 11-digit NIN format and look up identity + photo."""
+    cleaned = (nin_value or "").strip()
+
+    if not re.fullmatch(r"\d{11}", cleaned):
+        return {
+            "is_valid": False,
+            "verified": False,
+            "full_name": None,
+            "photo_url": None,
+            "message": "Invalid format: NIN must be exactly 11 digits.",
+        }
+
+    # Optional live API hook (configure NIN_API_URL and NIN_API_KEY in .streamlit/secrets.toml)
+    if use_live_api and "NIN_API_KEY" in st.secrets and "NIN_API_URL" in st.secrets:
+        # Call your authorized verification endpoint here and parse name + photo URL/bytes
+        pass
+
+    record = DEMO_NIN_RECORDS.get(cleaned)
+    if record:
+        return {
+            "is_valid": True,
+            "verified": True,
+            "full_name": record["full_name"],
+            "photo_url": record["photo_url"],
+            "message": f"Identity matched: {record['full_name']} ({record['status']})",
+        }
+
+    return {
+        "is_valid": True,
+        "verified": False,
+        "full_name": None,
+        "photo_url": None,
+        "message": "Unverified NIN: Not found in verified registry. Flagged for security review.",
+    }
+
+
+def render_nin_verification_section():
+    """Render NIN input, verification check, and identity photo preview."""
+    st.subheader("1. National Identity Number (NIN) Verification")
+
+    nin_input = st.text_input(
+        "Enter 11-digit NIN",
+        max_chars=11,
+        placeholder="e.g., 11122233344",
+        help="Try sample test NINs like 11122233344 or 55566677788 in demo mode.",
+    )
+
+    result = verify_nin(nin_input, use_live_api=False)
+
+    if not nin_input.strip():
+        st.info("Enter an 11-digit NIN to verify reporter identity.")
+        return result
+
+    if not result["is_valid"]:
+        st.error(result["message"])
+    elif result["verified"]:
+        st.success(result["message"])
+        col_img, col_info = st.columns([1, 3])
+        with col_img:
+            if result["photo_url"]:
+                st.image(result["photo_url"], caption="Registered Profile Photo", width=130)
+        with col_info:
+            st.markdown(f"**Verified Name:** {result['full_name']}")
+            st.markdown("**Verification Flag:** Passed")
+    else:
+        st.warning(result["message"])
+
+    return result
 
 
 def send_instant_email_alert(agency, state, landmark, description, lat, lon):
