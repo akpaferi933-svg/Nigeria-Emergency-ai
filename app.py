@@ -1,110 +1,136 @@
-from datetime import datetime
-from email.message import EmailMessage
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-import smtplib
+import math
+import re
 import sqlite3
-import ssl
+from datetime import datetime
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.preprocessing import LabelEncoder
-from streamlit_geolocation import streamlit_geolocation
-import re
+import pydeck as pdk
 import streamlit as st
-import math
+from streamlit_geolocation import streamlit_geolocation
 
+# ---------------------------------------------------------------------------
+# Page Configuration & Styling
+# ---------------------------------------------------------------------------
+st.set_page_config(
+    page_title="Nigeria National Emergency AI Dispatch Portal",
+    page_icon="🚨",
+    layout="wide",
+)
 
-def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Calculate distance in kilometers between two GPS points."""
-    r = 6371.0
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    d_phi = math.radians(lat2 - lat1)
-    d_lambda = math.radians(lon2 - lon1)
-    a = (
-        math.sin(d_phi / 2) ** 2
-        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
-    )
-    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
-
-def check_location_mismatch(
-    gps_lat: float | None,
-    gps_lon: float | None,
-    selected_state: str,
-    selected_lga: str | None,
-    geo_df: pd.DataFrame | None = None,
-    max_distance_km: float = 85.0,
-) -> dict:
-    """Compare locked device GPS against selected State/LGA."""
-    if gps_lat is None or gps_lon is None:
-        return {
-            "status": "NO_GPS",
-            "is_mismatch": False,
-            "distance_km": None,
-            "message": "GPS not locked yet—unable to cross-check physical location.",
+st.markdown(
+    """
+    <style>
+        .main-header {
+            background: linear-gradient(90deg, #0f172a 0%, #1e3a8a 100%);
+            padding: 1.2rem 1.5rem;
+            border-radius: 10px;
+            color: white;
+            margin-bottom: 1rem;
         }
-
-    if geo_df is None or geo_df.empty or not selected_state:
-        return {
-            "status": "UNCHECKED",
-            "is_mismatch": False,
-            "distance_km": None,
-            "message": "Location reference data unavailable for automatic mismatch check.",
+        .main-header h1 {
+            margin: 0;
+            font-size: 1.65rem;
+            color: white;
         }
-
-    # Normalize column names safely in case geo_master.csv uses slightly different casing
-    cols = {c.lower(): c for c in geo_df.columns}
-    state_col = cols.get("state")
-    lga_col = cols.get("lga")
-    lat_col = cols.get("lat") or cols.get("latitude")
-    lon_col = cols.get("lon") or cols.get("lng") or cols.get("longitude")
-
-    if not (state_col and lat_col and lon_col):
-        return {
-            "status": "UNCHECKED",
-            "is_mismatch": False,
-            "distance_km": None,
-            "message": "Missing state/lat/lon columns in geo reference table.",
+        .main-header p {
+            margin: 0.25rem 0 0 0;
+            color: #cbd5e1;
+            font-size: 0.92rem;
         }
-
-    subset = geo_df[geo_df[state_col].astype(str).str.strip().str.lower() == selected_state.strip().lower()]
-    if selected_lga and lga_col:
-        lga_matches = subset[subset[lga_col].astype(str).str.strip().str.lower() == selected_lga.strip().lower()]
-        if not lga_matches.empty:
-            subset = lga_matches
-            max_distance_km = min(max_distance_km, 45.0)
-
-    if subset.empty:
-        return {
-            "status": "UNCHECKED",
-            "is_mismatch": False,
-            "distance_km": None,
-            "message": f"No reference coordinates found for {selected_state}.",
+        .status-box {
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            margin: 0.5rem 0;
         }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
-    ref_lat = float(pd.to_numeric(subset[lat_col], errors="coerce").mean())
-    ref_lon = float(pd.to_numeric(subset[lon_col], errors="coerce").mean())
-    dist = round(haversine_km(float(gps_lat), float(gps_lon), ref_lat, ref_lon), 1)
+# ---------------------------------------------------------------------------
+# Reference Data: All 36 States + FCT & Default LGAs
+# ---------------------------------------------------------------------------
+NIGERIA_STATE_CENTERS = {
+    "Abia": (5.4527, 7.5248),
+    "Adamawa": (9.3265, 12.3984),
+    "Akwa Ibom": (5.0377, 7.9128),
+    "Anambra": (6.2209, 6.9370),
+    "Bauchi": (10.3158, 9.8442),
+    "Bayelsa": (4.7719, 6.0699),
+    "Benue": (7.3369, 8.7404),
+    "Borno": (11.8311, 13.1510),
+    "Cross River": (5.8702, 8.5988),
+    "Delta": (5.7040, 5.9339),
+    "Ebonyi": (6.2649, 8.0137),
+    "Edo": (6.6342, 5.9304),
+    "Ekiti": (7.6678, 5.3104),
+    "Enugu": (6.5244, 7.5186),
+    "FCT": (9.0765, 7.3986),
+    "Gombe": (10.2897, 11.1673),
+    "Imo": (5.5720, 7.0588),
+    "Jigawa": (12.2280, 9.5616),
+    "Kaduna": (10.5105, 7.4165),
+    "Kano": (12.0022, 8.5920),
+    "Katsina": (12.9908, 7.6008),
+    "Kebbi": (12.4539, 4.1975),
+    "Kogi": (7.7337, 6.6906),
+    "Kwara": (8.9669, 4.3874),
+    "Lagos": (6.5244, 3.3792),
+    "Nasarawa": (8.5705, 8.3088),
+    "Niger": (9.9309, 5.5983),
+    "Ogun": (6.9980, 3.4737),
+    "Ondo": (7.2508, 5.2103),
+    "Osun": (7.5629, 4.5200),
+    "Oyo": (8.1574, 3.6147),
+    "Plateau": (9.2182, 9.5179),
+    "Rivers": (4.8396, 6.9112),
+    "Sokoto": (13.0059, 5.2476),
+    "Taraba": (7.9994, 10.7740),
+    "Yobe": (12.2939, 11.4390),
+    "Zamfara": (12.1222, 6.2236),
+}
 
-    if dist > max_distance_km:
-        return {
-            "status": "MISMATCH_FLAGGED",
-            "is_mismatch": True,
-            "distance_km": dist,
-            "message": (
-                f"Location Mismatch Flagged: GPS ({gps_lat:.4f}, {gps_lon:.4f}) is ~{dist} km "
-                f"from {selected_lga or selected_state} ({selected_state})."
-            ),
-        }
-
-    return {
-        "status": "MATCHED",
-        "is_mismatch": False,
-        "distance_km": dist,
-        "message": f"Location Verified: GPS aligns (~{dist} km) with {selected_lga or selected_state}.",
-    }
+DEFAULT_LGAS = {
+    "Abia": ["Aba North", "Aba South", "Umuahia North", "Umuahia South", "Ohafia"],
+    "Adamawa": ["Yola North", "Yola South", "Mubi North", "Jimeta", "Numan"],
+    "Akwa Ibom": ["Uyo", "Eket", "Ikot Ekpene", "Oron", "Eket"],
+    "Anambra": ["Awka North", "Awka South", "Onitsha North", "Onitsha South", "Nnewi North"],
+    "Bauchi": ["Bauchi", "Azare", "Misau", "Jama'are", "Tafawa Balewa"],
+    "Bayelsa": ["Yenagoa", "Brass", "Ogbia", "Sagbama", "Southern Ijaw"],
+    "Benue": ["Makurdi", "Gboko", "Otukpo", "Katsina-Ala", "Vandeikya"],
+    "Borno": ["Maiduguri", "Jere", "Biu", "Dikwa", "Monguno"],
+    "Cross River": ["Calabar Municipal", "Calabar South", "Ikom", "Ogoja", "Obudu"],
+    "Delta": ["Warri South", "Uvwie", "Oshimili South (Asaba)", "Ughelli North", "Sapele"],
+    "Ebonyi": ["Abakaliki", "Afikpo North", "Ezza North", "Ikwo", "Onicha"],
+    "Edo": ["Oredo", "Egor", "Ikpoba-Okha", "Etsako West", "Esan West"],
+    "Ekiti": ["Ado-Ekiti", "Ikere", "Ikole", "Oye", "Ijero"],
+    "Enugu": ["Enugu North", "Enugu South", "Enugu East", "Nsukka", "Agbani"],
+    "FCT": ["Abuja Municipal (AMAC)", "Gwagwalada", "Kuje", "Bwari", "Kwali", "Abaji"],
+    "Gombe": ["Gombe", "Kaltungo", "Dukku", "Nafada", "Billiri"],
+    "Imo": ["Owerri Municipal", "Owerri North", "Orlu", "Okigwe", "Mbaitoli"],
+    "Jigawa": ["Dutse", "Hadejia", "Gumel", "Kazaure", "Ringim"],
+    "Kaduna": ["Kaduna North", "Kaduna South", "Zaria", "Kafanchan (Jema'a)", "Chikun"],
+    "Kano": ["Kano Municipal", "Nassarawa", "Fagge", "Tarauni", "Gwale", "Dala"],
+    "Katsina": ["Katsina", "Daura", "Funtua", "Malumfashi", "Dutsin-Ma"],
+    "Kebbi": ["Birnin Kebbi", "Argungu", "Yauri", "Zuru", "Jega"],
+    "Kogi": ["Lokoja", "Okene", "Idah", "Anyigba (Dekina)", "Kabba-Bunu"],
+    "Kwara": ["Ilorin West", "Ilorin East", "Ilorin South", "Offa", "Omu-Aran"],
+    "Lagos": ["Ikeja", "Lagos Island", "Surulere", "Alimosho", "Eti-Osa", "Badagry"],
+    "Nasarawa": ["Lafia", "Keffi", "Karu", "Akwanga", "Nasarawa"],
+    "Niger": ["Minna (Chanchaga)", "Bida", "Kontagora", "Suleja", "Lapai"],
+    "Ogun": ["Abeokuta South", "Abeokuta North", "Ado-Odo/Ota", "Ijebu Ode", "Sagamu"],
+    "Ondo": ["Akure South", "Akure North", "Ondo West", "Owo", "Okitipupa"],
+    "Osun": ["Osogbo", "Ile-Ife", "Ilesa East", "Ede North", "Iwo"],
+    "Oyo": ["Ibadan North", "Ibadan South-West", "Ogbomoso North", "Oyo East", "Iseyin"],
+    "Plateau": ["Jos North", "Jos South", "Barkin Ladi", "Shendam", "Pankshin"],
+    "Rivers": ["Port Harcourt", "Obio-Akpor", "Eleme", "Bonny", "Ikwerre"],
+    "Sokoto": ["Sokoto North", "Sokoto South", "Tambuwal", "Wurno", "Gwadabawa"],
+    "Taraba": ["Jalingo", "Wukari", "Bali", "Takum", "Gembu (Sardauna)"],
+    "Yobe": ["Damaturu", "Potiskum", "Gashua (Bade)", "Nguru", "Geidam"],
+    "Zamfara": ["Gusau", "Kaura Namoda", "Talata Mafara", "Anka", "Tsafe"],
+}
 
 # Sample/demo records for testing UI & photo verification flow before connecting a live API.
 # Replace or supplement with a live API call (using st.secrets["NIN_API_KEY"]) in production.
@@ -112,22 +138,109 @@ DEMO_NIN_RECORDS = {
     "11122233344": {
         "full_name": "Amina Usman",
         "status": "VERIFIED (DEMO)",
-        "photo_url": "https://via.placeholder.com/140x140.png?text=Amina+Usman",
+        "photo_url": "https://api.dicebear.com/9.x/initials/svg?seed=Amina%20Usman&backgroundColor=1e3a8a",
     },
     "55566677788": {
         "full_name": "Chinedu Okafor",
         "status": "VERIFIED (DEMO)",
-        "photo_url": "https://via.placeholder.com/140x140.png?text=Chinedu+Okafor",
+        "photo_url": "https://api.dicebear.com/9.x/initials/svg?seed=Chinedu%20Okafor&backgroundColor=0f766e",
     },
 }
 
 
+# ---------------------------------------------------------------------------
+# Data Loaders & Helpers
+# ---------------------------------------------------------------------------
+@st.cache_data
+def load_geo_master() -> pd.DataFrame | None:
+    """Load geo_master.csv if present in the working directory."""
+    geo_path = Path("geo_master.csv")
+    if geo_path.exists():
+        try:
+            return pd.read_csv(geo_path)
+        except Exception:
+            return None
+    return None
+
+
+def get_states_list(geo_df: pd.DataFrame | None) -> list[str]:
+    """Return sorted list of states from geo_master.csv or fallback dictionary."""
+    if geo_df is not None and not geo_df.empty:
+        cols = {c.lower(): c for c in geo_df.columns}
+        state_col = cols.get("state")
+        if state_col:
+            states = sorted(
+                {
+                    str(s).strip()
+                    for s in geo_df[state_col].dropna().unique()
+                    if str(s).strip()
+                }
+            )
+            if states:
+                return states
+    return sorted(NIGERIA_STATE_CENTERS.keys())
+
+
+def get_lgas_for_state(state_name: str, geo_df: pd.DataFrame | None) -> list[str]:
+    """Return LGAs for a given state from geo_master.csv or fallback list."""
+    if geo_df is not None and not geo_df.empty and state_name:
+        cols = {c.lower(): c for c in geo_df.columns}
+        state_col = cols.get("state")
+        lga_col = cols.get("lga")
+        if state_col and lga_col:
+            matches = geo_df[
+                geo_df[state_col].astype(str).str.strip().str.lower()
+                == state_name.strip().lower()
+            ]
+            lgas = sorted(
+                {
+                    str(x).strip()
+                    for x in matches[lga_col].dropna().unique()
+                    if str(x).strip()
+                }
+            )
+            if lgas:
+                return lgas
+    return DEFAULT_LGAS.get(state_name, ["Central / Headquarters LGA"])
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calculate great-circle distance in kilometers between two GPS points."""
+    radius_km = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    )
+    return 2 * radius_km * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def route_security_agency(incident_type: str, description: str) -> str:
+    """Route incident to the appropriate Nigerian emergency/security agency."""
+    text = f"{incident_type} {description}".lower()
+    if any(k in text for k in ["fire", "burning", "blaze", "smoke", "explosion", "gas"]):
+        return "Federal / State Fire Service & NEMA"
+    if any(k in text for k in ["accident", "crash", "collision", "highway", "road block"]):
+        return "Federal Road Safety Corps (FRSC) & Nigeria Police Force"
+    if any(k in text for k in ["bandit", "kidnap", "robbery", "armed", "attack", "terror", "gun"]):
+        return "Nigeria Police Force (NPF), DSS & Joint Task Force (JTF)"
+    if any(k in text for k in ["flood", "collapse", "building", "disaster", "displacement"]):
+        return "NEMA / SEMA Emergency Response Team"
+    return "Nigeria Police Force (NPF) & Emergency Control Center"
+
+
+# ---------------------------------------------------------------------------
+# 1. NIN Verification + Identity Photo Preview
+# ---------------------------------------------------------------------------
 def verify_nin(nin_value: str, use_live_api: bool = False) -> dict:
     """Validate 11-digit NIN format and look up identity + photo."""
     cleaned = (nin_value or "").strip()
 
     if not re.fullmatch(r"\d{11}", cleaned):
         return {
+            "nin": cleaned,
             "is_valid": False,
             "verified": False,
             "full_name": None,
@@ -135,14 +248,14 @@ def verify_nin(nin_value: str, use_live_api: bool = False) -> dict:
             "message": "Invalid format: NIN must be exactly 11 digits.",
         }
 
-    # Optional live API hook (configure NIN_API_URL and NIN_API_KEY in .streamlit/secrets.toml)
+    # Live API hook (configure NIN_API_URL and NIN_API_KEY in .streamlit/secrets.toml)
     if use_live_api and "NIN_API_KEY" in st.secrets and "NIN_API_URL" in st.secrets:
-        # Call your authorized verification endpoint here and parse name + photo URL/bytes
         pass
 
     record = DEMO_NIN_RECORDS.get(cleaned)
     if record:
         return {
+            "nin": cleaned,
             "is_valid": True,
             "verified": True,
             "full_name": record["full_name"],
@@ -151,6 +264,7 @@ def verify_nin(nin_value: str, use_live_api: bool = False) -> dict:
         }
 
     return {
+        "nin": cleaned,
         "is_valid": True,
         "verified": False,
         "full_name": None,
@@ -159,9 +273,9 @@ def verify_nin(nin_value: str, use_live_api: bool = False) -> dict:
     }
 
 
-def render_nin_verification_section():
+def render_nin_verification_section() -> dict:
     """Render NIN input, verification check, and identity photo preview."""
-    st.subheader("1. National Identity Number (NIN) Verification")
+    st.subheader("National Identity Number (NIN) Verification")
 
     nin_input = st.text_input(
         "Enter 11-digit NIN",
@@ -183,7 +297,7 @@ def render_nin_verification_section():
         col_img, col_info = st.columns([1, 3])
         with col_img:
             if result["photo_url"]:
-                st.image(result["photo_url"], caption="Registered Profile Photo", width=130)
+                st.image(result["photo_url"], caption="Registered Profile Photo", width=120)
         with col_info:
             st.markdown(f"**Verified Name:** {result['full_name']}")
             st.markdown("**Verification Flag:** Passed")
@@ -193,449 +307,382 @@ def render_nin_verification_section():
     return result
 
 
-def send_instant_email_alert(agency, state, landmark, description, lat, lon):
-    try:
-        sender_email = st.secrets["SENDER_EMAIL"].strip()
-        sender_password = st.secrets["SENDER_PASSWORD"].replace(" ", "").strip()
-        recipient_email = st.secrets["ALERT_RECIPIENT_EMAIL"].strip()
+# ---------------------------------------------------------------------------
+# 2. GPS Capture & Location Mismatch Check
+# ---------------------------------------------------------------------------
+def render_gps_capture_section() -> tuple[float | None, float | None]:
+    """Capture live GPS coordinates using streamlit_geolocation."""
+    st.subheader("1. Automatic Device Location Capture")
+    st.caption("Capture your current GPS location to cross-reference with your declared emergency location.")
 
-        msg = EmailMessage()
-        msg["Subject"] = f"URGENT DISPATCH [{agency}] - {state}"
-        msg["From"] = sender_email
-        msg["To"] = recipient_email
+    loc = streamlit_geolocation()
+    lat = loc.get("latitude") if isinstance(loc, dict) else None
+    lon = loc.get("longitude") if isinstance(loc, dict) else None
 
-        body = f"""
-NIGERIA NATIONAL EMERGENCY AI DISPATCH ALERT
+    if lat is not None and lon is not None:
+        st.success(f"Device GPS Locked: Latitude: {float(lat):.4f}, Longitude: {float(lon):.4f}")
+        return float(lat), float(lon)
 
-Assigned Agency: {agency}
-State: {state}
-Location/Landmark: {landmark}
-Incident Details: {description}
-GPS Coordinates: {lat}, {lon}
-Google Maps Link: https://www.google.com/maps?q={lat},{lon}
-"""
-        msg.set_content(body)
-
-        context = ssl.create_default_context()
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context, timeout=15) as server:
-            server.login(sender_email, sender_password)
-            server.send_message(msg)
-
-        return True
-    except Exception as e:
-        st.error(f"Email dispatch error: {e}")
-        return False
+    st.info("Click the location button above to lock your current device GPS position.")
+    return None, None
 
 
-# Connect to your SQLite database for handling the 530,000+ rows efficiently
-def get_db_connection():
-    conn = sqlite3.connect("nigeria_emergency_master.db", check_same_thread=False)
-    return conn
+def check_location_mismatch(
+    gps_lat: float | None,
+    gps_lon: float | None,
+    selected_state: str,
+    selected_lga: str | None,
+    geo_df: pd.DataFrame | None = None,
+    max_distance_km: float = 85.0,
+) -> dict:
+    """Compare locked device GPS against selected State/LGA."""
+    if gps_lat is None or gps_lon is None:
+        return {
+            "status": "NO_GPS",
+            "is_mismatch": False,
+            "distance_km": None,
+            "message": "GPS not locked yet—unable to cross-check physical location.",
+        }
 
+    if selected_state and geo_df is not None and not geo_df.empty:
+        cols = {c.lower(): c for c in geo_df.columns}
+        state_col = cols.get("state")
+        lga_col = cols.get("lga")
+        lat_col = cols.get("lat") or cols.get("latitude")
+        lon_col = cols.get("lon") or cols.get("lng") or cols.get("longitude")
 
-# Example of how to query data safely without crashing memory
-def load_filtered_data(reason_filter, limit=1000):
-    conn = get_db_connection()
-    query = """
-        SELECT lat, lng, desc, title, timestamp, Reason, Year, Hour
-        FROM incidents_master
-        WHERE Reason = ?
-        LIMIT ?
-    """
-    df = pd.read_sql_query(query, conn, params=(reason_filter, limit))
-    conn.close()
-    return df
+        if state_col and lat_col and lon_col:
+            subset = geo_df[
+                geo_df[state_col].astype(str).str.strip().str.lower()
+                == selected_state.strip().lower()
+            ]
+            if selected_lga and lga_col:
+                lga_matches = subset[
+                    subset[lga_col].astype(str).str.strip().str.lower()
+                    == selected_lga.strip().lower()
+                ]
+                if not lga_matches.empty:
+                    subset = lga_matches
+                    max_distance_km = min(max_distance_km, 45.0)
 
+            if not subset.empty:
+                ref_lat = float(pd.to_numeric(subset[lat_col], errors="coerce").dropna().mean())
+                ref_lon = float(pd.to_numeric(subset[lon_col], errors="coerce").dropna().mean())
+                if not (math.isnan(ref_lat) or math.isnan(ref_lon)):
+                    dist = round(haversine_km(gps_lat, gps_lon, ref_lat, ref_lon), 1)
+                    if dist > max_distance_km:
+                        return {
+                            "status": "MISMATCH_FLAGGED",
+                            "is_mismatch": True,
+                            "distance_km": dist,
+                            "message": (
+                                f"Location Mismatch Flagged: GPS ({gps_lat:.4f}, {gps_lon:.4f}) is ~{dist} km "
+                                f"from {selected_lga or selected_state} ({selected_state})."
+                            ),
+                        }
+                    return {
+                        "status": "MATCHED",
+                        "is_mismatch": False,
+                        "distance_km": dist,
+                        "message": f"Location Verified: GPS aligns (~{dist} km) with {selected_lga or selected_state}.",
+                    }
 
-# 1. Page Configuration
-st.set_page_config(
-    page_title="Nigeria National Emergency AI & Tactical Command Platform",
-    page_icon="!",
-    layout="wide",
-)
+    # Fallback to built-in state center coordinates
+    clean_state = (selected_state or "").strip()
+    state_coords = None
+    for s_name, coords in NIGERIA_STATE_CENTERS.items():
+        if s_name.lower() == clean_state.lower():
+            state_coords = coords
+            break
 
-# Precise State Center Coordinates for Nigeria
-STATE_COORDINATES = {
-    "Abia": [5.5320, 7.4860],
-    "Adamawa": [9.3265, 12.3984],
-    "Akwa Ibom": [5.0377, 7.9128],
-    "Anambra": [6.2209, 6.9370],
-    "Bauchi": [10.3158, 9.8442],
-    "Bayelsa": [4.7719, 6.0699],
-    "Benue": [7.7304, 8.5241],
-    "Borno": [11.8333, 13.1500],
-    "Cross River": [5.9631, 8.3340],
-    "Delta": [5.8904, 5.6800],
-    "Ebonyi": [6.2649, 8.0137],
-    "Edo": [6.3350, 5.6037],
-    "Ekiti": [7.6210, 5.2209],
-    "Enugu": [6.4584, 7.5464],
-    "FCT Abuja": [9.0765, 7.3986],
-    "Gombe": [10.2897, 11.1673],
-    "Imo": [5.4832, 7.0358],
-    "Jigawa": [12.2280, 9.5616],
-    "Kaduna": [10.5105, 7.4165],
-    "Kano": [12.0022, 8.5919],
-    "Katsina": [12.9887, 7.6008],
-    "Kebbi": [12.4539, 4.1975],
-    "Kogi": [7.7337, 6.6906],
-    "Kwara": [8.4799, 4.5418],
-    "Lagos": [6.5244, 3.3792],
-    "Nasarawa": [8.4998, 8.5153],
-    "Niger": [9.9309, 5.5983],
-    "Ogun": [7.1604, 3.3483],
-    "Ondo": [7.2571, 5.2058],
-    "Osun": [7.5629, 4.5200],
-    "Oyo": [7.8430, 3.9360],
-    "Plateau": [9.8965, 8.8583],
-    "Rivers": [4.8156, 7.0498],
-    "Sokoto": [13.0627, 5.2339],
-    "Taraba": [7.8704, 9.7800],
-    "Yobe": [12.0000, 11.5000],
-    "Zamfara": [12.1702, 6.6641],
-}
+    if state_coords is None:
+        return {
+            "status": "UNCHECKED",
+            "is_mismatch": False,
+            "distance_km": None,
+            "message": "Reference coordinates unavailable for automatic mismatch check.",
+        }
 
-NIGERIA_STATES = sorted(list(STATE_COORDINATES.keys()))
+    dist = round(haversine_km(gps_lat, gps_lon, state_coords[0], state_coords[1]), 1)
+    if dist > max_distance_km:
+        return {
+            "status": "MISMATCH_FLAGGED",
+            "is_mismatch": True,
+            "distance_km": dist,
+            "message": (
+                f"Location Mismatch Flagged: GPS ({gps_lat:.4f}, {gps_lon:.4f}) is ~{dist} km "
+                f"from {selected_state}."
+            ),
+        }
 
-# 2. Session State Initialization
-if "logged_in" not in st.session_state:
-    st.session_state.logged_in = False
-if "user_profile" not in st.session_state:
-    st.session_state.user_profile = {}
-if "dispatch_logs" not in st.session_state:
-    st.session_state.dispatch_logs = []
-if "map_data" not in st.session_state:
-    st.session_state.map_data = pd.DataFrame({"lat": [9.0765], "lon": [7.3986]})
-
-
-# 3. Expanded Multi-Lingual & Multi-Category Threat Engine
-@st.cache_resource
-def load_and_train_model():
-    data = {
-        "text": [
-            # Kidnapping & Banditry
-            "Bandits have invaded our village shooting guns and kidnapping people",
-            "Gunmen abduct school children and take them to the bush",
-            "Yan bindiga sun shigo kauyen mu suna sace mutane da bindiga",
-            "Awon kidnappers ti gbe awon eniyan lo si igbo",
-            "Ndi ohi ji egbe teyoro mmadu n'ohia",
-            "Bad boys carry gun enter community dey kidnap pipu for bush",
-            # Armed Robbery
-            "Armed robbery ongoing near the commercial bank",
-            "Thieves break into houses with weapons shooting sporadically",
-            "Awon ole olongbo ni ile itowopamo pelu ibon",
-            "Yan fashi suna harbi a kasuwa suna safar kayayyakt",
-            "Ohi ji egbe na-apu n'ulo aku",
-            "Bad boys dey rob shop with gun for junction",
-            # Fire
-            "Fire outbreak in the residential building",
-            "Inferno burning down market stalls and shops",
-            "Ina njo ile ni agbegbe wa",
-            "Gobiya tana cin ginin gidaje",
-            "Akwukwo oku na-agba na ulo",
-            "Fire deh burn house serious for street",
-            # Traffic / Accident
-            "Multiple car crash on the expressway blood dey flow",
-            "Trailer somersaulted blocking the main highway",
-            "Oti wa ijamba oko lori titi",
-            "Hatsarin mota ya faru a babban kwanji",
-            "Iberibe okporo uzu mere na express",
-            "Motors don jam themselves for road accident",
-            # Medical
-            "Person collapsed and needs immediate medical response",
-            "Severe cholera outbreak and people fainting",
-            "Eyan kan ti gbe emi mi lori aisan gbona",
-            "Mutum ya yanke jiki ya fadi yana bukatan likita",
-            "Onye adaala ma nwee mkpa doro anya",
-            "Person don faint heavily he no dey breathe well",
-        ],
-        "category": [
-            "Kidnapping & Banditry", "Kidnapping & Banditry", "Kidnapping & Banditry",
-            "Kidnapping & Banditry", "Kidnapping & Banditry", "Kidnapping & Banditry",
-            "Armed Robbery", "Armed Robbery", "Armed Robbery",
-            "Armed Robbery", "Armed Robbery", "Armed Robbery",
-            "Fire", "Fire", "Fire",
-            "Fire", "Fire", "Fire",
-            "Traffic", "Traffic", "Traffic",
-            "Traffic", "Traffic", "Traffic",
-            "Medical", "Medical", "Medical",
-            "Medical", "Medical", "Medical",
-        ],
+    return {
+        "status": "MATCHED",
+        "is_mismatch": False,
+        "distance_km": dist,
+        "message": f"Location Verified: GPS aligns (~{dist} km) with {selected_lga or selected_state}, {selected_state}.",
     }
 
-    df = pd.DataFrame(data)
-    vectorizer = TfidfVectorizer()
-    X = vectorizer.fit_transform(df["text"])
-    label_encoder = LabelEncoder()
-    y = label_encoder.fit_transform(df["category"])
-    model = MultinomialNB()
-    model.fit(X, y)
-    return vectorizer, model, label_encoder
+
+# ---------------------------------------------------------------------------
+# 3. Dynamic Red Dot Map Across All 36 States + FCT
+# ---------------------------------------------------------------------------
+def get_target_coordinates(
+    selected_state: str,
+    selected_lga: str | None = None,
+    geo_df: pd.DataFrame | None = None,
+    incident_lat: float | None = None,
+    incident_lon: float | None = None,
+) -> tuple[float, float, str]:
+    """Resolve (lat, lon, label) for the selected State/LGA or exact incident coordinates."""
+    if incident_lat is not None and incident_lon is not None:
+        return (
+            float(incident_lat),
+            float(incident_lon),
+            f"Incident Spot ({selected_lga or selected_state}, {selected_state})",
+        )
+
+    if geo_df is not None and not geo_df.empty and selected_state:
+        cols = {c.lower(): c for c in geo_df.columns}
+        state_col = cols.get("state")
+        lga_col = cols.get("lga")
+        lat_col = cols.get("lat") or cols.get("latitude")
+        lon_col = cols.get("lon") or cols.get("lng") or cols.get("longitude")
+
+        if state_col and lat_col and lon_col:
+            df_state = geo_df[
+                geo_df[state_col].astype(str).str.strip().str.lower()
+                == selected_state.strip().lower()
+            ]
+            if selected_lga and lga_col:
+                df_lga = df_state[
+                    df_state[lga_col].astype(str).str.strip().str.lower()
+                    == selected_lga.strip().lower()
+                ]
+                if not df_lga.empty:
+                    lat = float(pd.to_numeric(df_lga[lat_col], errors="coerce").dropna().mean())
+                    lon = float(pd.to_numeric(df_lga[lon_col], errors="coerce").dropna().mean())
+                    if not (math.isnan(lat) or math.isnan(lon)):
+                        return lat, lon, f"{selected_lga}, {selected_state}"
+
+            if not df_state.empty:
+                lat = float(pd.to_numeric(df_state[lat_col], errors="coerce").dropna().mean())
+                lon = float(pd.to_numeric(df_state[lon_col], errors="coerce").dropna().mean())
+                if not (math.isnan(lat) or math.isnan(lon)):
+                    label = f"{selected_lga}, {selected_state}" if selected_lga else selected_state
+                    return lat, lon, label
+
+    clean_state = (selected_state or "FCT").strip()
+    for state_name, coords in NIGERIA_STATE_CENTERS.items():
+        if state_name.lower() == clean_state.lower():
+            label = f"{selected_lga}, {state_name}" if selected_lga else state_name
+            return coords[0], coords[1], label
+
+    return 9.0765, 7.3986, "FCT (Abuja)"
 
 
-vectorizer, model, label_encoder = load_and_train_model()
+def render_dynamic_red_dot_map(
+    selected_state: str,
+    selected_lga: str | None = None,
+    geo_df: pd.DataFrame | None = None,
+    incident_lat: float | None = None,
+    incident_lon: float | None = None,
+):
+    """Render a map with a red dot positioned on the selected State/LGA or incident spot."""
+    lat, lon, label = get_target_coordinates(
+        selected_state=selected_state,
+        selected_lga=selected_lga,
+        geo_df=geo_df,
+        incident_lat=incident_lat,
+        incident_lon=incident_lon,
+    )
 
-AGENCY_MAP = {
-    "Kidnapping & Banditry": "Military Joint Task Force (JTF) / Counter-Terrorism Command",
-    "Armed Robbery": "Nigeria Police Force (NPF) / Rapid Response Squad",
-    "Fire": "Federal Fire Service (FFS) / State Fire Command",
-    "Traffic": "Federal Road Safety Corps (FRSC)",
-    "Medical": "National Emergency Management Agency (NEMA) / Health Services",
-}
+    dot_df = pd.DataFrame([{"lat": lat, "lon": lon, "label": label}])
 
-# 4. Sidebar Mode Selection
-st.sidebar.title("Platform Access Mode")
-portal_mode = st.sidebar.radio(
-    "Select Portal",
-    ["Citizen Dispatch Portal", "Agency Tactical Command Dashboard"],
+    layer = pdk.Layer(
+        "ScatterplotLayer",
+        data=dot_df,
+        get_position="[lon, lat]",
+        get_color="[220, 38, 38, 240]",
+        get_radius=18000,
+        pickable=True,
+    )
+
+    view_state = pdk.ViewState(
+        latitude=lat,
+        longitude=lon,
+        zoom=7.5 if (selected_lga or incident_lat is not None) else 6.5,
+        pitch=0,
+    )
+
+    st.caption(f"Red Dot Target: **{label}** (`{lat:.4f}, {lon:.4f}`)")
+    st.pydeck_chart(
+        pdk.Deck(
+            layers=[layer],
+            initial_view_state=view_state,
+            tooltip={"text": "{label}\nLat: {lat}, Lon: {lon}"},
+        ),
+        use_container_width=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 4. Live Camera Capture & Incident Description
+# ---------------------------------------------------------------------------
+def render_evidence_and_description_section() -> tuple[object, str]:
+    """Capture live photo via device camera and collect incident details."""
+    st.subheader("3. Live Incident Photo & Description")
+
+    incident_photo = st.camera_input(
+        "Snap live photo of the incident (only when safe to do so)",
+        help="Captures real-time visual evidence such as fire, robbery/banditry, or road incident.",
+    )
+
+    incident_description = st.text_area(
+        "Describe what is happening and exact landmarks",
+        placeholder="e.g., Fire outbreak near main market junction, two shops affected, urgent fire service needed...",
+        height=110,
+    )
+
+    return incident_photo, incident_description
+
+
+# ---------------------------------------------------------------------------
+# Main Application Layout
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <div class="main-header">
+        <h1>Nigeria National Emergency AI Dispatch Portal</h1>
+        <p>Integrated Identity Check, GPS Cross-Verification, Live Visual Evidence & Multi-Agency Routing</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-# PORTAL MODE 1: CITIZEN DISPATCH PORTAL
-if portal_mode == "Citizen Dispatch Portal":
-    if not st.session_state.logged_in:
-        st.markdown("### Citizen Security Verification Portal")
-        st.info(
-            "Identity binding is mandatory to prevent false alarms and safeguard responding tactical units."
+if "dispatched_reports" not in st.session_state:
+    st.session_state.dispatched_reports = []
+
+geo_df = load_geo_master()
+states_list = get_states_list(geo_df)
+
+with st.sidebar:
+    st.header("Reporter & Portal Controls")
+    access_mode = st.radio(
+        "Access Mode",
+        ["Citizen Dispatch Portal", "Responder Command Feed"],
+        index=0,
+    )
+    st.divider()
+    nin_result = render_nin_verification_section()
+
+if access_mode == "Citizen Dispatch Portal":
+    gps_lat, gps_lon = render_gps_capture_section()
+
+    st.divider()
+    st.subheader("2. Emergency Incident Reporting Form")
+
+    col_state, col_lga, col_type = st.columns(3)
+    with col_state:
+        default_state_idx = states_list.index("FCT") if "FCT" in states_list else 0
+        selected_state = st.selectbox(
+            "Declared Emergency State",
+            options=states_list,
+            index=default_state_idx,
         )
 
-        with st.form("auth_form"):
-            col1, col2 = st.columns(2)
-            with col1:
-                full_name = st.text_input("Full Legal Name", placeholder="e.g., Chinedu Okafor")
-                phone = st.text_input("Verified Phone Number", placeholder="e.g., 08012345678")
-            with col2:
-                email = st.text_input("Email Address", placeholder="e.g., user@domain.com")
-                nin_id = st.text_input(
-                    "National Identification Number (NIN) / ID",
-                    placeholder="11-digit NIN",
-                )
+    lgas_list = get_lgas_for_state(selected_state, geo_df)
+    with col_lga:
+        selected_lga = st.selectbox("Declared LGA / Area", options=lgas_list)
 
-            submitted_auth = st.form_submit_button(
-                "Verify & Access Emergency Grid", type="primary"
-            )
+    with col_type:
+        incident_type = st.selectbox(
+            "Emergency Category",
+            [
+                "Security / Robbery / Banditry",
+                "Fire Outbreak",
+                "Road Accident / Traffic Emergency",
+                "Medical / Disaster / Flood",
+                "Other Urgent Emergency",
+            ],
+        )
 
-        if submitted_auth:
-            if not full_name or not phone or not email or not nin_id:
-                st.error("All verification fields are required.")
-            else:
-                st.session_state.logged_in = True
-                st.session_state.user_profile = {
-                    "full_name": full_name,
-                    "phone": phone,
-                    "email": email,
-                    "nin_id": nin_id,
-                    "status": "VERIFIED_CITIZEN",
-                }
-                st.success("Identity verified! Loading emergency dispatch grid...")
-                st.rerun()
+    # Dynamic Red Dot Map updates immediately when State or LGA changes
+    render_dynamic_red_dot_map(
+        selected_state=selected_state,
+        selected_lga=selected_lga,
+        geo_df=geo_df,
+        incident_lat=gps_lat,
+        incident_lon=gps_lon,
+    )
 
+    # Location Mismatch Audit Check
+    mismatch_result = check_location_mismatch(
+        gps_lat=gps_lat,
+        gps_lon=gps_lon,
+        selected_state=selected_state,
+        selected_lga=selected_lga,
+        geo_df=geo_df,
+    )
+    if mismatch_result["status"] == "MISMATCH_FLAGGED":
+        st.warning(mismatch_result["message"])
+    elif mismatch_result["status"] == "MATCHED":
+        st.success(mismatch_result["message"])
     else:
-        st.sidebar.title("Reporter Profile")
-        st.sidebar.write(f"**Name:** {st.session_state.user_profile['full_name']}")
-        st.sidebar.write(f"**Phone:** {st.session_state.user_profile['phone']}")
-        st.sidebar.write(f"**NIN:** {st.session_state.user_profile['nin_id']}")
-        st.sidebar.write(f"**Status:** {st.session_state.user_profile['status']}")
+        st.info(mismatch_result["message"])
 
-        if st.sidebar.button("Logout / Switch User"):
-            st.session_state.logged_in = False
-            st.session_state.user_profile = {}
-            st.rerun()
+    st.divider()
+    incident_photo, incident_description = render_evidence_and_description_section()
 
-        st.title("Nigeria National Emergency AI Dispatch Portal")
-        st.caption(
-            "Integrated Dual-Location Verification & Multi-Agency Emergency Dispatch System"
-        )
+    routed_agency = route_security_agency(incident_type, incident_description)
+    st.info(f"**Routed Security / Emergency Agency:** {routed_agency}")
 
-        st.markdown("---")
-        st.subheader("1. Automatic Device Location Capture")
-        st.write(
-            "Capture your current GPS location to cross-reference with your declared emergency location."
-        )
-
-        device_location = streamlit_geolocation()
-
-        user_lat = device_location.get("latitude") if device_location else None
-        user_lon = device_location.get("longitude") if device_location else None
-
-        if user_lat and user_lon:
-            st.success(
-                f"Device GPS Locked: **Latitude:** `{user_lat:.4f}`, **Longitude:** `{user_lon:.4f}`"
-            )
+    if st.button("Dispatch Emergency Report", type="primary", use_container_width=True):
+        if not nin_result.get("is_valid"):
+            st.error("Please enter a valid 11-digit NIN before dispatching.")
+        elif not incident_description.strip():
+            st.error("Please provide a brief description of what is happening.")
         else:
-            st.info("Click the location button above to lock your current device GPS position.")
+            report = {
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "nin": nin_result.get("nin"),
+                "reporter_name": nin_result.get("full_name") or "Unverified Reporter",
+                "nin_verified": nin_result.get("verified"),
+                "nin_photo_url": nin_result.get("photo_url"),
+                "state": selected_state,
+                "lga": selected_lga,
+                "gps_lat": gps_lat,
+                "gps_lon": gps_lon,
+                "location_audit": mismatch_result["status"],
+                "location_audit_msg": mismatch_result["message"],
+                "incident_type": incident_type,
+                "description": incident_description.strip(),
+                "routed_agency": routed_agency,
+                "photo_bytes": incident_photo.getvalue() if incident_photo is not None else None,
+            }
+            st.session_state.dispatched_reports.insert(0, report)
+            st.success(f"Emergency report logged and routed to **{routed_agency}**.")
 
-        st.markdown("---")
-        st.subheader("2. Emergency Incident Reporting Form")
-
-        with st.form("emergency_form"):
-            col_a, col_b = st.columns(2)
-            with col_a:
-                claimed_state = st.selectbox("Declared Emergency State", NIGERIA_STATES)
-            with col_b:
-                claimed_location = st.text_input(
-                    "LGA / Ward / Specific Landmark", placeholder="e.g., Garki"
-                )
-
-            emergency_text = st.text_area(
-                "Describe the Incident (English, Pidgin, Hausa, Yoruba, Igbo)",
-                placeholder="e.g., Fire outbreak for market OR Motors don jam for road OR Bandits don enter",
-            )
-
-            submit_btn = st.form_submit_button(
-                "Transmit Verified Emergency Alert", type="primary"
-            )
-
-        if submit_btn:
-            if not emergency_text or not claimed_location:
-                st.error("Please fill in both the location details and incident description.")
-            else:
-                X_input = vectorizer.transform([emergency_text])
-                prediction = model.predict(X_input)[0]
-                category = label_encoder.inverse_transform([prediction])[0]
-                assigned_agency = AGENCY_MAP.get(category, "General Security Command")
-
-                state_base_coords = STATE_COORDINATES.get(claimed_state, [9.0765, 7.3986])
-
-                if user_lat and user_lon:
-                    lat_diff = abs(user_lat - state_base_coords[0])
-                    lon_diff = abs(user_lon - state_base_coords[1])
-
-                    if lat_diff > 2.5 or lon_diff > 2.5:
-                        verification_flag = "SUSPECTED FALSE ALARM / LOCATION MISMATCH"
-                        flag_color = "error"
-                    else:
-                        verification_flag = "VERIFIED PHYSICAL LOCATION MATCH"
-                        flag_color = "success"
-
-                    actual_lat = user_lat
-                    actual_lon = user_lon
-                else:
-                    verification_flag = "GPS UNBOUND (MANUAL REPORT)"
-                    flag_color = "warning"
-                    actual_lat = state_base_coords[0]
-                    actual_lon = state_base_coords[1]
-
-                st.success(f"Emergency Alert Routed to **{assigned_agency}**")
-
-                if flag_color == "error":
-                    st.error(
-                        f"**Security Audit Flag:** {verification_flag}. The reported state ({claimed_state}) differs significantly from device GPS."
-                    )
-                elif flag_color == "success":
-                    st.success(f"**Security Audit Flag:** {verification_flag}")
-                else:
-                    st.warning(f"**Security Audit Flag:** {verification_flag}")
-
-                # Update Map Data
-                new_point = pd.DataFrame({"lat": [actual_lat], "lon": [actual_lon]})
-                st.session_state.map_data = pd.concat(
-                    [st.session_state.map_data, new_point], ignore_index=True
-                )
-
-                log_entry = {
-                    "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "Reporter Name": st.session_state.user_profile.get("full_name", "Unknown"),
-                    "Reporter Phone": st.session_state.user_profile.get("phone", "N/A"),
-                    "Reporter NIN": st.session_state.user_profile.get("nin_id", "N/A"),
-                    "Declared State": claimed_state,
-                    "Declared Location": claimed_location,
-                    "Threat Category": category,
-                    "Assigned Agency": assigned_agency,
-                    "Verification Flag": verification_flag,
-                    "Actual Device Lat": actual_lat,
-                    "Actual Device Lon": actual_lon,
-                    "Nav Link": f"https://www.google.com/maps?q={actual_lat},{actual_lon}",
-                    "Incident Details": emergency_text,
-                }
-                st.session_state.dispatch_logs.append(log_entry)
-
-                send_instant_email_alert(
-                    agency=assigned_agency,
-                    state=claimed_state,
-                    landmark=claimed_location,
-                    description=emergency_text,
-                    lat=actual_lat,
-                    lon=actual_lon,
-                )
-
-        # Map View
-        st.divider()
-        st.subheader("Live National Threat Heatmap")
-        st.map(st.session_state.map_data, zoom=6)
-
-        # RECORD-KEEPING & CSV EXPORT TABLE
-        st.divider()
-        st.subheader("Audited Grassroots Intelligence Logs & Record Keeping")
-
-        if st.session_state.dispatch_logs:
-            logs_df = pd.DataFrame(st.session_state.dispatch_logs)
-            st.dataframe(logs_df, use_container_width=True)
-
-            csv_data = logs_df.to_csv(index=False).encode("utf-8")
-            st.download_button(
-                label="Download Audited Intelligence Logs (CSV)",
-                data=csv_data,
-                file_name="audited_intelligence_logs.csv",
-                mime="text/csv",
-            )
-
-# PORTAL MODE 2: AGENCY TACTICAL COMMAND DASHBOARD
 else:
-    st.title("Agency Tactical Command Dashboard")
-
-    if st.session_state.dispatch_logs:
-        all_logs_df = pd.DataFrame(st.session_state.dispatch_logs)
-
-        agency_options = ["All Agencies"] + sorted(
-            all_logs_df["Assigned Agency"].dropna().unique().tolist()
-        )
-        selected_agency = st.selectbox("Filter by Assigned Agency", agency_options)
-
-        if selected_agency == "All Agencies":
-            filtered_df = all_logs_df
-        else:
-            filtered_df = all_logs_df[all_logs_df["Assigned Agency"] == selected_agency]
-
-        if not filtered_df.empty:
-            st.subheader(f"Live Dispatch Feed ({len(filtered_df)} Incidents Logged)")
-
-            for idx, row in filtered_df.iterrows():
-                if "SUSPECTED FALSE ALARM" in str(row.get("Verification Flag", "")):
-                    st.error(
-                        f"[STAGED SETUP WARNING] Incident #{idx + 1} - {row['Threat Category']} in {row['Declared State']}"
-                    )
-                else:
-                    st.success(
-                        f"Incident #{idx + 1} - {row['Threat Category']} in {row['Declared State']}"
-                    )
-
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    st.write(f"**Reporter:** {row['Reporter Name']}")
-                    st.write(f"**Phone:** {row['Reporter Phone']}")
-                    st.write(f"**NIN:** {row['Reporter NIN']}")
-                with c2:
-                    st.write(
-                        f"**Declared Location:** {row['Declared Location']}, {row['Declared State']}"
-                    )
-                    st.write(f"**Audit Status:** {row['Verification Flag']}")
-                    st.write(f"**Assigned Agency:** {row['Assigned Agency']}")
-                with c3:
-                    st.write(f"**Timestamp:** {row['Timestamp']}")
-                    st.markdown(f"[**Open Precise GPS Scene Navigation**]({row['Nav Link']})")
-
-                st.write(f"**Incident Description:** {row['Incident Details']}")
-                st.divider()
-
-            csv_data = filtered_df.to_csv(index=False).encode("utf-8")
-            st.download_button(
-                label="Export Classified Tactical Intelligence Report (CSV)",
-                data=csv_data,
-                file_name="tactical_command_security_audit.csv",
-                mime="text/csv",
-                type="primary",
-            )
-        else:
-            st.info("No active incidents currently logged for this agency.")
+    st.subheader("Responder Command Feed")
+    reports = st.session_state.dispatched_reports
+    if not reports:
+        st.info("No incident reports dispatched in this session yet.")
     else:
-        st.info("No dispatch logs recorded in the current active session.")
+        for idx, item in enumerate(reports, start=1):
+            with st.container(border=True):
+                st.markdown(f"### Report #{idx} — {item['incident_type']} ({item['timestamp']})")
+                c1, c2 = st.columns([2, 1])
+                with c1:
+                    st.markdown(f"**Location:** {item['lga']}, {item['state']}")
+                    st.markdown(f"**Routed Agency:** {item['routed_agency']}")
+                    st.markdown(f"**Reporter:** {item['reporter_name']} (`{item['nin']}`)")
+                    st.markdown(
+                        f"**NIN Status:** {'Verified' if item['nin_verified'] else 'Flagged / Unverified'}"
+                    )
+                    st.markdown(f"**Location Audit:** {item['location_audit_msg']}")
+                    st.markdown(f"**Description:** {item['description']}")
+                with c2:
+                    if item.get("photo_bytes"):
+                        st.image(item["photo_bytes"], caption="Captured Incident Photo", use_container_width=True)
+                    elif item.get("nin_photo_url"):
+                        st.image(item["nin_photo_url"], caption="Reporter Profile", width=130)
