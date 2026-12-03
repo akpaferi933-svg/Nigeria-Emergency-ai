@@ -1,3 +1,4 @@
+
 import math
 import re
 from datetime import datetime
@@ -8,9 +9,6 @@ import pydeck as pdk
 import streamlit as st
 from streamlit_geolocation import streamlit_geolocation
 
-# ---------------------------------------------------------------------------
-# Page Configuration
-# ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="Nigeria Emergency AI Dispatch",
     page_icon="🛡️",
@@ -18,9 +16,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ---------------------------------------------------------------------------
-# Custom CSS Matching Reference Command Center Design
-# ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
@@ -35,7 +30,6 @@ st.markdown(
             backdrop-filter: blur(8px);
         }
 
-        /* Sidebar */
         section[data-testid="stSidebar"] {
             background: linear-gradient(180deg, #070b12 0%, #0b111c 100%);
             border-right: 1px solid rgba(148, 163, 184, 0.12);
@@ -50,15 +44,26 @@ st.markdown(
             border-radius: 8px !important;
         }
 
-        /* Brand Header */
         .brand-wrap {
             display: flex;
             align-items: center;
             gap: 12px;
             margin-bottom: 6px;
         }
+        .brand-emoji-badge {
+            width: 54px;
+            height: 54px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, rgba(34, 197, 94, 0.22), rgba(16, 185, 129, 0.08));
+            border: 1px solid rgba(34, 197, 94, 0.45);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.65rem;
+            flex-shrink: 0;
+        }
         .brand-title {
-            font-size: 1.5rem;
+            font-size: 1.45rem;
             font-weight: 800;
             line-height: 1.12;
             color: #ffffff;
@@ -70,10 +75,9 @@ st.markdown(
         .brand-tagline {
             font-size: 0.84rem;
             color: #cbd5e1;
-            margin: 4px 0 14px 0;
+            margin: 6px 0 14px 0;
         }
 
-        /* Support Box in Sidebar */
         .support-box {
             background: #0f1726;
             border: 1px solid rgba(56, 189, 248, 0.2);
@@ -93,7 +97,6 @@ st.markdown(
             line-height: 1.15;
         }
 
-        /* Top Header Bar */
         .topbar-card {
             background: #0e1522;
             border: 1px solid rgba(148, 163, 184, 0.12);
@@ -136,7 +139,6 @@ st.markdown(
             margin-left: 4px;
         }
 
-        /* Top 3 KPI Cards */
         .kpi-row {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -191,7 +193,6 @@ st.markdown(
             font-weight: 700;
         }
 
-        /* Panels */
         .panel-card {
             background: #0e1522;
             border: 1px solid rgba(148, 163, 184, 0.14);
@@ -211,7 +212,32 @@ st.markdown(
             margin: 0 0 10px 0;
         }
 
-        /* Bottom Banner */
+        .ambulance-visual-card {
+            background: linear-gradient(135deg, rgba(239, 68, 68, 0.16) 0%, rgba(15, 23, 42, 0.95) 65%, rgba(34, 197, 94, 0.14) 100%);
+            border: 1px solid rgba(239, 68, 68, 0.35);
+            border-radius: 12px;
+            padding: 18px 14px;
+            text-align: center;
+            margin-bottom: 10px;
+        }
+        .ambulance-emoji {
+            font-size: 3.1rem;
+            line-height: 1.1;
+            display: block;
+            margin-bottom: 6px;
+        }
+        .ambulance-tag {
+            display: inline-block;
+            background: rgba(239, 68, 68, 0.22);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            border-radius: 999px;
+            padding: 2px 10px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }
+
         .bottom-ai-banner {
             background: linear-gradient(90deg, #062b1d 0%, #0b1628 55%, #071b26 100%);
             border: 1px solid rgba(34, 197, 94, 0.28);
@@ -223,6 +249,23 @@ st.markdown(
             justify-content: space-between;
             flex-wrap: wrap;
             gap: 12px;
+        }
+        .banner-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .banner-ai-icon {
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            background: rgba(34, 197, 94, 0.16);
+            border: 1px solid rgba(34, 197, 94, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.45rem;
+            flex-shrink: 0;
         }
         .banner-title {
             font-size: 1.15rem;
@@ -242,7 +285,6 @@ st.markdown(
             color: #e2e8f0;
         }
 
-        /* Primary Dispatch Button */
         div.stButton > button[kind="primary"] {
             background: linear-gradient(90deg, #dc2626 0%, #b91c1c 100%);
             color: #ffffff;
@@ -256,9 +298,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ---------------------------------------------------------------------------
-# Geographic & Verification Data
-# ---------------------------------------------------------------------------
 NIGERIA_STATE_CENTERS = {
     "Abia": (5.4527, 7.5248),
     "Adamawa": (9.3265, 12.3984),
@@ -448,6 +487,7 @@ def check_location_mismatch(
     state_name: str,
     lga_name: str | None,
     geo_df: pd.DataFrame | None,
+    threshold_km: float = 85.0,
 ) -> dict:
     if gps_lat is None or gps_lon is None:
         return {
@@ -477,7 +517,7 @@ def check_location_mismatch(
         coords = NIGERIA_STATE_CENTERS.get(state_name, (9.0765, 7.3986))
 
     dist = round(haversine_km(gps_lat, gps_lon, coords[0], coords[1]), 1)
-    if dist > 85.0:
+    if dist > threshold_km:
         return {
             "status": "MISMATCH",
             "is_mismatch": True,
@@ -517,27 +557,25 @@ def get_target_coords(state_name: str, lga_name: str | None, geo_df: pd.DataFram
     return la, lo, lbl
 
 
-# ---------------------------------------------------------------------------
-# Session State & Data Initialization
-# ---------------------------------------------------------------------------
 if "dispatched_reports" not in st.session_state:
     st.session_state.dispatched_reports = []
 if "nin_input_val" not in st.session_state:
     st.session_state.nin_input_val = ""
 if "live_dispatch_sent" not in st.session_state:
     st.session_state.live_dispatch_sent = False
+if "mismatch_threshold_km" not in st.session_state:
+    st.session_state.mismatch_threshold_km = 85.0
+if "auto_route_enabled" not in st.session_state:
+    st.session_state.auto_route_enabled = True
 
 geo_df = load_geo_master()
 states_list = get_states_list(geo_df)
 
-# ---------------------------------------------------------------------------
-# Left Sidebar (Reference Layout)
-# ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown(
         """
         <div class="brand-wrap">
-            <img src="https://upload.wikimedia.org/wikipedia/commons/7/70/Coat_of_arms_of_Nigeria.svg" width="44" />
+            <div class="brand-emoji-badge">🛡️🇳🇬</div>
             <div>
                 <p class="brand-title">Nigeria<br><span class="brand-green">Emergency</span><br>AI Dispatch</p>
             </div>
@@ -599,9 +637,6 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-# ---------------------------------------------------------------------------
-# Top Bar & 3 KPI Cards
-# ---------------------------------------------------------------------------
 active_count = 24 + len(st.session_state.dispatched_reports)
 resolved_count = 187
 
@@ -648,140 +683,198 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ---------------------------------------------------------------------------
-# Main Grid: Map + Live Dispatch Card (Top) & Incident Breakdown + Top Regions
-# ---------------------------------------------------------------------------
-col_main, col_side = st.columns([1.65, 1.0], gap="medium")
+if nav_section in ["Dashboard", "Dispatch Center", "Live Incidents (12)"]:
+    col_main, col_side = st.columns([1.65, 1.0], gap="medium")
 
-with col_main:
-    st.markdown('<div class="panel-card"><p class="panel-title">Nigeria Live Incident Map</p>', unsafe_allow_html=True)
+    with col_main:
+        st.markdown('<div class="panel-card"><p class="panel-title">Nigeria Live Incident Map</p>', unsafe_allow_html=True)
 
-    loc_col1, loc_col2 = st.columns(2)
-    with loc_col1:
-        default_state_idx = states_list.index("FCT") if "FCT" in states_list else 0
-        selected_state = st.selectbox("State", options=states_list, index=default_state_idx)
-    with loc_col2:
-        lgas_list = get_lgas_for_state(selected_state, geo_df)
-        selected_lga = st.selectbox("LGA", options=lgas_list)
+        loc_col1, loc_col2 = st.columns(2)
+        with loc_col1:
+            default_state_idx = states_list.index("FCT") if "FCT" in states_list else 0
+            selected_state = st.selectbox("State", options=states_list, index=default_state_idx)
+        with loc_col2:
+            lgas_list = get_lgas_for_state(selected_state, geo_df)
+            selected_lga = st.selectbox("LGA", options=lgas_list)
 
-    t_lat, t_lon, target_label = get_target_coords(selected_state, selected_lga, geo_df)
-    geo_lock = streamlit_geolocation()
-    gps_lat = float(geo_lock["latitude"]) if isinstance(geo_lock, dict) and geo_lock.get("latitude") is not None else None
-    gps_lon = float(geo_lock["longitude"]) if isinstance(geo_lock, dict) and geo_lock.get("longitude") is not None else None
+        t_lat, t_lon, target_label = get_target_coords(selected_state, selected_lga, geo_df)
+        geo_lock = streamlit_geolocation()
+        gps_lat = float(geo_lock["latitude"]) if isinstance(geo_lock, dict) and geo_lock.get("latitude") is not None else None
+        gps_lon = float(geo_lock["longitude"]) if isinstance(geo_lock, dict) and geo_lock.get("longitude") is not None else None
 
-    audit = check_location_mismatch(gps_lat, gps_lon, selected_state, selected_lga, geo_df)
-    if audit["status"] == "MATCHED":
-        st.success(audit["message"])
-    elif audit["status"] == "MISMATCH":
-        st.warning(audit["message"])
-
-    map_points = [
-        {"lat": t_lat, "lon": t_lon, "color": [239, 68, 68, 240], "radius": 22000, "name": f"Selected: {target_label}"},
-        {"lat": 6.5244, "lon": 3.3792, "color": [34, 197, 94, 210], "radius": 15000, "name": "Lagos Node"},
-        {"lat": 12.0022, "lon": 8.5920, "color": [239, 68, 68, 210], "radius": 15000, "name": "Kano Node"},
-        {"lat": 4.8396, "lon": 6.9112, "color": [34, 197, 94, 210], "radius": 15000, "name": "Rivers Node"},
-    ]
-    if gps_lat is not None and gps_lon is not None:
-        map_points.append(
-            {"lat": gps_lat, "lon": gps_lon, "color": [59, 130, 246, 230], "radius": 14000, "name": "Device GPS"}
+        audit = check_location_mismatch(
+            gps_lat,
+            gps_lon,
+            selected_state,
+            selected_lga,
+            geo_df,
+            threshold_km=st.session_state.mismatch_threshold_km,
         )
+        if audit["status"] == "MATCHED":
+            st.success(audit["message"])
+        elif audit["status"] == "MISMATCH":
+            st.warning(audit["message"])
 
-    st.pydeck_chart(
-        pdk.Deck(
-            layers=[
-                pdk.Layer(
-                    "ScatterplotLayer",
-                    data=pd.DataFrame(map_points),
-                    get_position="[lon, lat]",
-                    get_color="color",
-                    get_radius="radius",
-                    pickable=True,
-                )
-            ],
-            initial_view_state=pdk.ViewState(latitude=t_lat, longitude=t_lon, zoom=6.0, pitch=0),
-            tooltip={"text": "{name}"},
-        ),
-        use_container_width=True,
-    )
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    # Bottom Row: Incident Types + Top Regions
-    b_col1, b_col2 = st.columns(2, gap="medium")
-    with b_col1:
-        st.markdown('<div class="panel-card"><p class="panel-title">Incident Types (24 Active)</p>', unsafe_allow_html=True)
-        types_df = pd.DataFrame(
-            {"Type": ["Accident", "Medical", "Security", "Fire"], "Share (%)": [40, 30, 20, 10]}
-        ).set_index("Type")
-        st.bar_chart(types_df, height=160)
-        st.markdown("</div>", unsafe_allow_html=True)
-
-    with b_col2:
-        st.markdown('<div class="panel-card"><p class="panel-title">Top Regions</p>', unsafe_allow_html=True)
-        regions_df = pd.DataFrame(
-            {"Region": ["Lagos", "Abuja", "Kano", "Rivers", "Oyo"], "Incidents": [42, 36, 28, 24, 20]}
-        ).set_index("Region")
-        st.bar_chart(regions_df, height=160)
-        st.markdown("</div>", unsafe_allow_html=True)
-
-with col_side:
-    st.markdown(
-        """
-        <div class="panel-card">
-            <p class="panel-title">Live Dispatch</p>
-            <img src="https://images.unsplash.com/photo-1587745416684-479531c94c79?auto=format&fit=crop&w=800&q=80"
-                 style="width:100%; height:150px; object-fit:cover; border-radius:10px; margin-bottom:10px;" />
-            <p style="font-size:1.05rem; font-weight:800; color:#ffffff; margin:0;">Accident Alert</p>
-            <p class="panel-sub" style="margin:4px 0 10px 0;">Gwarinpa, Abuja • 2 min ago</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    if st.button("Send Response", use_container_width=True):
-        st.session_state.live_dispatch_sent = True
-    if st.session_state.live_dispatch_sent:
-        st.success("Response unit dispatched to Gwarinpa, Abuja.")
-
-    st.markdown('<div class="panel-card"><p class="panel-title">Submit Emergency Alert</p>', unsafe_allow_html=True)
-    incident_type = st.selectbox(
-        "Category",
-        [
-            "Accident Alert",
-            "Armed Robbery / Banditry / Kidnapping",
-            "Fire Outbreak",
-            "Flood / Medical Emergency",
-        ],
-    )
-    evidence_photo = st.camera_input("Incident Photo")
-    description = st.text_area("Situation & Landmarks", placeholder="Describe incident and landmarks...", height=80)
-    agency = route_security_agency(incident_type, description)
-    st.caption(f"Routing to: {agency}")
-
-    if st.button("Dispatch Emergency Alert Now", type="primary", use_container_width=True):
-        if not nin_info["is_valid"]:
-            st.error("Enter a valid 11-digit NIN in the sidebar first.")
-        elif not description.strip():
-            st.error("Enter situation details before dispatching.")
-        else:
-            st.session_state.dispatched_reports.insert(
-                0,
-                {
-                    "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "state": selected_state,
-                    "lga": selected_lga,
-                    "type": incident_type,
-                    "agency": agency,
-                    "reporter": nin_info["full_name"] or nin_info["nin"],
-                    "description": description.strip(),
-                    "photo": evidence_photo.getvalue() if evidence_photo is not None else None,
-                },
+        map_points = [
+            {"lat": t_lat, "lon": t_lon, "color": [239, 68, 68, 240], "radius": 22000, "name": f"Selected: {target_label}"},
+            {"lat": 6.5244, "lon": 3.3792, "color": [34, 197, 94, 210], "radius": 15000, "name": "Lagos Node"},
+            {"lat": 12.0022, "lon": 8.5920, "color": [239, 68, 68, 210], "radius": 15000, "name": "Kano Node"},
+            {"lat": 4.8396, "lon": 6.9112, "color": [34, 197, 94, 210], "radius": 15000, "name": "Rivers Node"},
+        ]
+        if gps_lat is not None and gps_lon is not None:
+            map_points.append(
+                {"lat": gps_lat, "lon": gps_lon, "color": [59, 130, 246, 230], "radius": 14000, "name": "Device GPS"}
             )
-            st.success(f"Alert dispatched to {agency}.")
+
+        st.pydeck_chart(
+            pdk.Deck(
+                layers=[
+                    pdk.Layer(
+                        "ScatterplotLayer",
+                        data=pd.DataFrame(map_points),
+                        get_position="[lon, lat]",
+                        get_color="color",
+                        get_radius="radius",
+                        pickable=True,
+                    )
+                ],
+                initial_view_state=pdk.ViewState(latitude=t_lat, longitude=t_lon, zoom=6.0, pitch=0),
+                tooltip={"text": "{name}"},
+            ),
+            use_container_width=True,
+        )
+        st.markdown("</div>", unsafe_allow_html=True)
+
+        b_col1, b_col2 = st.columns(2, gap="medium")
+        with b_col1:
+            st.markdown('<div class="panel-card"><p class="panel-title">Incident Types (24 Active)</p>', unsafe_allow_html=True)
+            types_df = pd.DataFrame(
+                {"Type": ["Accident", "Medical", "Security", "Fire"], "Share (%)": [40, 30, 20, 10]}
+            ).set_index("Type")
+            st.bar_chart(types_df, height=160)
+            st.markdown("</div>", unsafe_allow_html=True)
+
+        with b_col2:
+            st.markdown('<div class="panel-card"><p class="panel-title">Top Regions</p>', unsafe_allow_html=True)
+            regions_df = pd.DataFrame(
+                {"Region": ["Lagos", "Abuja", "Kano", "Rivers", "Oyo"], "Incidents": [42, 36, 28, 24, 20]}
+            ).set_index("Region")
+            st.bar_chart(regions_df, height=160)
+            st.markdown("</div>", unsafe_allow_html=True)
+
+    with col_side:
+        st.markdown(
+            """
+            <div class="panel-card">
+                <p class="panel-title">Live Dispatch</p>
+                <div class="ambulance-visual-card">
+                    <span class="ambulance-emoji">🚑</span>
+                    <span class="ambulance-tag">EMERGENCY MEDICAL &amp; RESCUE UNIT</span>
+                </div>
+                <p style="font-size:1.05rem; font-weight:800; color:#ffffff; margin:0;">Accident Alert</p>
+                <p class="panel-sub" style="margin:4px 0 10px 0;">Gwarinpa, Abuja • 2 min ago</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Send Response", use_container_width=True):
+            st.session_state.live_dispatch_sent = True
+        if st.session_state.live_dispatch_sent:
+            st.success("Response unit dispatched to Gwarinpa, Abuja.")
+
+        st.markdown('<div class="panel-card"><p class="panel-title">Submit Emergency Alert</p>', unsafe_allow_html=True)
+        incident_type = st.selectbox(
+            "Category",
+            [
+                "Accident Alert",
+                "Armed Robbery / Banditry / Kidnapping",
+                "Fire Outbreak",
+                "Flood / Medical Emergency",
+            ],
+        )
+        evidence_photo = st.camera_input("Incident Photo")
+        description = st.text_area("Situation & Landmarks", placeholder="Describe incident and landmarks...", height=80)
+        agency = (
+            route_security_agency(incident_type, description)
+            if st.session_state.auto_route_enabled
+            else "Manual Command Desk Assignment"
+        )
+        st.caption(f"Routing to: {agency}")
+
+        if st.button("Dispatch Emergency Alert Now", type="primary", use_container_width=True):
+            if not nin_info["is_valid"]:
+                st.error("Enter a valid 11-digit NIN in the sidebar first.")
+            elif not description.strip():
+                st.error("Enter situation details before dispatching.")
+            else:
+                st.session_state.dispatched_reports.insert(
+                    0,
+                    {
+                        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "state": selected_state,
+                        "lga": selected_lga,
+                        "type": incident_type,
+                        "agency": agency,
+                        "reporter": nin_info["full_name"] or nin_info["nin"],
+                        "description": description.strip(),
+                        "photo": evidence_photo.getvalue() if evidence_photo is not None else None,
+                    },
+                )
+                st.success(f"Alert dispatched to {agency}.")
+        st.markdown("</div>", unsafe_allow_html=True)
+
+elif nav_section == "Analytics":
+    st.markdown('<div class="panel-card"><p class="panel-title">National Incident Analytics</p>', unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    with c1:
+        st.bar_chart(
+            pd.DataFrame(
+                {"Type": ["Accident", "Medical", "Security", "Fire"], "Count": [40, 30, 20, 10]}
+            ).set_index("Type")
+        )
+    with c2:
+        st.bar_chart(
+            pd.DataFrame(
+                {"Region": ["Lagos", "Abuja", "Kano", "Rivers", "Oyo"], "Incidents": [42, 36, 28, 24, 20]}
+            ).set_index("Region")
+        )
     st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
-# Recent Dispatches (If Any Sent During Session)
-# ---------------------------------------------------------------------------
-if st.session_state.dispatched_reports:
+elif nav_section == "Reports":
+    st.markdown('<div class="panel-card"><p class="panel-title">Dispatched Incident Reports</p>', unsafe_allow_html=True)
+    if not st.session_state.dispatched_reports:
+        st.info("No live reports submitted yet in this session.")
+    else:
+        rows = [
+            {
+                "Time": r["time"],
+                "State": r["state"],
+                "LGA": r["lga"],
+                "Category": r["type"],
+                "Agency": r["agency"],
+                "Reporter": r["reporter"],
+                "Details": r["description"],
+            }
+            for r in st.session_state.dispatched_reports
+        ]
+        st.dataframe(pd.DataFrame(rows), use_container_width=True)
+    st.markdown("</div>", unsafe_allow_html=True)
+
+elif nav_section == "Settings":
+    st.markdown('<div class="panel-card"><p class="panel-title">Command Center Settings</p>', unsafe_allow_html=True)
+    st.session_state.auto_route_enabled = st.toggle(
+        "Enable Automatic Agency Routing", value=st.session_state.auto_route_enabled
+    )
+    st.session_state.mismatch_threshold_km = st.slider(
+        "GPS Location Mismatch Threshold (km)",
+        min_value=10.0,
+        max_value=200.0,
+        value=float(st.session_state.mismatch_threshold_km),
+    )
+    st.success("Command settings updated for this session.")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+if st.session_state.dispatched_reports and nav_section != "Reports":
     st.markdown('<div class="panel-card"><p class="panel-title">Recent Dispatches</p>', unsafe_allow_html=True)
     for idx, rep in enumerate(st.session_state.dispatched_reports, start=1):
         st.markdown(
@@ -791,13 +884,11 @@ if st.session_state.dispatched_reports:
             st.image(rep["photo"], width=180)
     st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
-# Bottom Banner (Reference Layout)
-# ---------------------------------------------------------------------------
 st.markdown(
     """
     <div class="bottom-ai-banner">
-        <div>
+        <div class="banner-left">
+            <div class="banner-ai-icon">🤖</div>
             <p class="banner-title">Powered by AI • Built for a <span class="banner-green">Safer Nigeria</span></p>
         </div>
         <div class="banner-checks">
