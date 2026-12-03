@@ -9,197 +9,247 @@ import streamlit as st
 from streamlit_geolocation import streamlit_geolocation
 
 # ---------------------------------------------------------------------------
-# Page Configuration & Immersive UX Injector
+# Page Configuration
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Nigeria Emergency AI Dispatch | Dashboard",
+    page_title="Nigeria Emergency AI Dispatch",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+# ---------------------------------------------------------------------------
+# Custom CSS Matching Reference Command Center Design
+# ---------------------------------------------------------------------------
 st.markdown(
     """
     <style>
-        /* General Theme Base */
         .stApp {
-            background-color: #0c0e14 !important;
+            background-color: #090d14;
             color: #f8fafc;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         }
 
-        /* Top Header Styling */
         header[data-testid="stHeader"] {
-            background: rgba(12, 14, 20, 0.9);
-            backdrop-filter: blur(10px);
+            background: rgba(9, 13, 20, 0.88);
+            backdrop-filter: blur(8px);
         }
 
-        /* Sidebar Styling: Full Identity Match */
+        /* Sidebar */
         section[data-testid="stSidebar"] {
-            background: linear-gradient(180deg, #06090e 0%, #0d121c 100%) !important;
-            border-right: 1px solid rgba(16, 185, 129, 0.15);
-            width: 320px !important;
+            background: linear-gradient(180deg, #070b12 0%, #0b111c 100%);
+            border-right: 1px solid rgba(148, 163, 184, 0.12);
         }
         section[data-testid="stSidebar"] * {
-            color: #f8fafc !important;
+            color: #e2e8f0;
         }
         section[data-testid="stSidebar"] input {
-            color: #f8fafc !important;
             background-color: #111827 !important;
-            border: 1px solid rgba(16, 185, 129, 0.3) !important;
+            color: #f8fafc !important;
+            border: 1px solid rgba(148, 163, 184, 0.25) !important;
             border-radius: 8px !important;
         }
 
-        /* Tactical Header and Identity HUD */
-        .logo-container {
+        /* Brand Header */
+        .brand-wrap {
             display: flex;
             align-items: center;
             gap: 12px;
-            margin-bottom: 24px;
+            margin-bottom: 6px;
         }
-        .ai-dispatch-title {
-            font-size: 1.4rem;
+        .brand-title {
+            font-size: 1.5rem;
             font-weight: 800;
-            line-height: 1.1;
-            color: #ffffff;
-            letter-spacing: -0.02em;
-        }
-        .ai-dispatch-sub {
-            font-size: 0.72rem;
-            color: #10b981;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            font-weight: 700;
-        }
-
-        /* Cyberpunk Card Base */
-        .cyber-card {
-            background: linear-gradient(145deg, #121824 0%, #0a0d14 100%);
-            border: 1px solid rgba(16, 185, 129, 0.1);
-            border-radius: 14px;
-            padding: 1.1rem 1.25rem;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
-            margin-bottom: 1.1rem;
-            position: relative;
-            overflow: hidden;
-        }
-        .cyber-card::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 3px;
-            background: linear-gradient(90deg, #10b981, #3b82f6);
-            opacity: 0.8;
-        }
-
-        /* Top HUD Telemetry Stats */
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 0.85rem;
-            margin-bottom: 1.1rem;
-        }
-        .stat-card {
-            background: linear-gradient(135deg, #131924 0%, #0c0f17 100%);
-            border: 1px solid rgba(255, 255, 255, 0.04);
-            border-radius: 12px;
-            padding: 0.85rem 1rem;
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-        .stat-card.red { border-left: 3px solid #ef4444; }
-        .stat-card.green { border-left: 3px solid #10b981; }
-        .stat-card.blue { border-left: 3px solid #3b82f6; }
-        
-        .stat-val {
-            font-size: 1.45rem;
-            font-weight: 800;
+            line-height: 1.12;
             color: #ffffff;
             margin: 0;
-            line-height: 1;
         }
-        .stat-label {
-            font-size: 0.72rem;
-            font-weight: 600;
-            color: #94a3b8;
-            text-transform: uppercase;
-            letter-spacing: 0.02em;
+        .brand-green {
+            color: #22c55e;
         }
-        .stat-trend {
-            font-size: 0.68rem;
-            font-weight: 700;
-            margin-left: auto;
-        }
-        .stat-trend.up { color: #10b981; }
-        .stat-trend.down { color: #ef4444; }
-
-        /* Step and HUD Badge tags */
-        .cyber-badge {
-            display: inline-block;
-            background: rgba(16, 185, 129, 0.12);
-            color: #10b981;
-            font-size: 0.68rem;
-            font-weight: 800;
-            padding: 0.2rem 0.6rem;
-            border-radius: 4px;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.4rem;
-            border: 1px solid rgba(16, 185, 129, 0.25);
+        .brand-tagline {
+            font-size: 0.84rem;
+            color: #cbd5e1;
+            margin: 4px 0 14px 0;
         }
 
-        /* Large Primary Dispatch Buttons */
-        div.stButton > button[kind="primary"] {
-            background: linear-gradient(95deg, #ef4444 0%, #b91c1c 100%) !important;
-            color: #ffffff !important;
-            border: none !important;
-            border-radius: 8px !important;
-            padding: 0.7rem 1rem !important;
-            font-weight: 700 !important;
-            font-size: 0.88rem !important;
-            letter-spacing: 0.04em !important;
-            text-transform: uppercase;
-            box-shadow: 0 4px 15px rgba(239, 68, 68, 0.25) !important;
-            width: 100% !important;
-            transition: all 0.2s ease;
-        }
-        div.stButton > button[kind="primary"]:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 6px 20px rgba(239, 68, 68, 0.45) !important;
-        }
-
-        /* Footing Slogan Badge Graphics */
-        .footer-banner {
-            background: linear-gradient(90deg, #05070a 0%, #0f1624 50%, #05070a 100%);
-            border: 1px solid rgba(16, 185, 129, 0.08);
+        /* Support Box in Sidebar */
+        .support-box {
+            background: #0f1726;
+            border: 1px solid rgba(56, 189, 248, 0.2);
             border-radius: 12px;
-            padding: 0.75rem 1.25rem;
-            margin-top: 1.5rem;
+            padding: 12px 14px;
+            margin-top: 12px;
+        }
+        .support-sub {
+            font-size: 0.75rem;
+            color: #94a3b8;
+            font-weight: 600;
+        }
+        .support-num {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: #ffffff;
+            line-height: 1.15;
+        }
+
+        /* Top Header Bar */
+        .topbar-card {
+            background: #0e1522;
+            border: 1px solid rgba(148, 163, 184, 0.12);
+            border-radius: 14px;
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 14px;
+            flex-wrap: wrap;
+        }
+        .search-pill {
+            flex: 1;
+            min-width: 220px;
+            background: #151f32;
+            border: 1px solid rgba(148, 163, 184, 0.15);
+            border-radius: 999px;
+            padding: 8px 16px;
+            color: #94a3b8;
+            font-size: 0.88rem;
+        }
+        .topbar-right {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            font-size: 0.86rem;
+        }
+        .online-status {
+            color: #22c55e;
+            font-weight: 700;
+        }
+        .bell-badge {
+            background: #ef4444;
+            color: #ffffff;
+            font-size: 0.7rem;
+            font-weight: 800;
+            padding: 2px 6px;
+            border-radius: 999px;
+            margin-left: 4px;
+        }
+
+        /* Top 3 KPI Cards */
+        .kpi-row {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 14px;
+            margin-bottom: 14px;
+        }
+        @media (max-width: 900px) {
+            .kpi-row {
+                grid-template-columns: 1fr;
+            }
+        }
+        .kpi-card {
+            border-radius: 14px;
+            padding: 14px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .kpi-red {
+            background: linear-gradient(135deg, #2a1016 0%, #141b29 100%);
+            border-color: rgba(239, 68, 68, 0.35);
+        }
+        .kpi-green {
+            background: linear-gradient(135deg, #0d261b 0%, #141b29 100%);
+            border-color: rgba(34, 197, 94, 0.35);
+        }
+        .kpi-blue {
+            background: linear-gradient(135deg, #101e36 0%, #141b29 100%);
+            border-color: rgba(59, 130, 246, 0.35);
+        }
+        .kpi-label {
+            font-size: 0.82rem;
+            color: #cbd5e1;
+            margin: 0;
+        }
+        .kpi-value {
+            font-size: 1.75rem;
+            font-weight: 800;
+            color: #ffffff;
+            margin: 2px 0 0 0;
+            line-height: 1.1;
+        }
+        .kpi-delta-up {
+            color: #4ade80;
+            font-size: 0.82rem;
+            font-weight: 700;
+        }
+        .kpi-delta-down {
+            color: #38bdf8;
+            font-size: 0.82rem;
+            font-weight: 700;
+        }
+
+        /* Panels */
+        .panel-card {
+            background: #0e1522;
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            border-radius: 14px;
+            padding: 14px 16px;
+            margin-bottom: 14px;
+        }
+        .panel-title {
+            font-size: 1rem;
+            font-weight: 700;
+            color: #ffffff;
+            margin: 0 0 8px 0;
+        }
+        .panel-sub {
+            font-size: 0.82rem;
+            color: #94a3b8;
+            margin: 0 0 10px 0;
+        }
+
+        /* Bottom Banner */
+        .bottom-ai-banner {
+            background: linear-gradient(90deg, #062b1d 0%, #0b1628 55%, #071b26 100%);
+            border: 1px solid rgba(34, 197, 94, 0.28);
+            border-radius: 14px;
+            padding: 14px 20px;
+            margin-top: 12px;
             display: flex;
             align-items: center;
             justify-content: space-between;
             flex-wrap: wrap;
             gap: 12px;
         }
-        .footer-left {
+        .banner-title {
+            font-size: 1.15rem;
+            font-weight: 800;
+            color: #ffffff;
+            margin: 0;
+        }
+        .banner-green {
+            color: #22c55e;
+        }
+        .banner-checks {
             display: flex;
-            align-items: center;
-            gap: 12px;
+            gap: 18px;
+            flex-wrap: wrap;
+            font-size: 0.86rem;
+            font-weight: 700;
+            color: #e2e8f0;
         }
-        .ai-pulsar {
-            width: 8px;
-            height: 8px;
-            background: #10b981;
-            border-radius: 50%;
-            animation: pulse 2s infinite;
-        }
-        @keyframes pulse {
-            0% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
-            70% { transform: scale(1); box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
-            100% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+
+        /* Primary Dispatch Button */
+        div.stButton > button[kind="primary"] {
+            background: linear-gradient(90deg, #dc2626 0%, #b91c1c 100%);
+            color: #ffffff;
+            border: none;
+            border-radius: 10px;
+            font-weight: 700;
+            padding: 0.65rem 1rem;
         }
     </style>
     """,
@@ -207,21 +257,45 @@ st.markdown(
 )
 
 # ---------------------------------------------------------------------------
-# Master Geographic Dataset & Target Indexing
+# Geographic & Verification Data
 # ---------------------------------------------------------------------------
 NIGERIA_STATE_CENTERS = {
-    "Abia": (5.4527, 7.5248), "Adamawa": (9.3265, 12.3984), "Akwa Ibom": (5.0377, 7.9128),
-    "Anambra": (6.2209, 6.9370), "Bauchi": (10.3158, 9.8442), "Bayelsa": (4.7719, 6.0699),
-    "Benue": (7.3369, 8.7404), "Borno": (11.8311, 13.1510), "Cross River": (5.8702, 8.5988),
-    "Delta": (5.7040, 5.9339), "Ebonyi": (6.2649, 8.0137), "Edo": (6.6342, 5.9304),
-    "Ekiti": (7.6678, 5.3104), "Enugu": (6.5244, 7.5186), "FCT": (9.0765, 7.3986),
-    "Gombe": (10.2897, 11.1673), "Imo": (5.5720, 7.0588), "Jigawa": (12.2280, 9.5616),
-    "Kaduna": (10.5105, 7.4165), "Kano": (12.0022, 8.5920), "Katsina": (12.9908, 7.6008),
-    "Kebbi": (12.4539, 4.1975), "Kogi": (7.7337, 6.6906), "Kwara": (8.9669, 4.3874),
-    "Lagos": (6.5244, 3.3792), "Nasarawa": (8.5705, 8.3088), "Niger": (9.9309, 5.5983),
-    "Ogun": (6.9980, 3.4737), "Ondo": (7.2508, 5.2103), "Osun": (7.5629, 4.5200),
-    "Oyo": (8.1574, 3.6147), "Plateau": (9.2182, 9.5179), "Rivers": (4.8396, 6.9112),
-    "Sokoto": (13.0059, 5.2476), "Taraba": (7.9994, 10.7740), "Yobe": (12.2939, 11.4390),
+    "Abia": (5.4527, 7.5248),
+    "Adamawa": (9.3265, 12.3984),
+    "Akwa Ibom": (5.0377, 7.9128),
+    "Anambra": (6.2209, 6.9370),
+    "Bauchi": (10.3158, 9.8442),
+    "Bayelsa": (4.7719, 6.0699),
+    "Benue": (7.3369, 8.7404),
+    "Borno": (11.8311, 13.1510),
+    "Cross River": (5.8702, 8.5988),
+    "Delta": (5.7040, 5.9339),
+    "Ebonyi": (6.2649, 8.0137),
+    "Edo": (6.6342, 5.9304),
+    "Ekiti": (7.6678, 5.3104),
+    "Enugu": (6.5244, 7.5186),
+    "FCT": (9.0765, 7.3986),
+    "Gombe": (10.2897, 11.1673),
+    "Imo": (5.5720, 7.0588),
+    "Jigawa": (12.2280, 9.5616),
+    "Kaduna": (10.5105, 7.4165),
+    "Kano": (12.0022, 8.5920),
+    "Katsina": (12.9908, 7.6008),
+    "Kebbi": (12.4539, 4.1975),
+    "Kogi": (7.7337, 6.6906),
+    "Kwara": (8.9669, 4.3874),
+    "Lagos": (6.5244, 3.3792),
+    "Nasarawa": (8.5705, 8.3088),
+    "Niger": (9.9309, 5.5983),
+    "Ogun": (6.9980, 3.4737),
+    "Ondo": (7.2508, 5.2103),
+    "Osun": (7.5629, 4.5200),
+    "Oyo": (8.1574, 3.6147),
+    "Plateau": (9.2182, 9.5179),
+    "Rivers": (4.8396, 6.9112),
+    "Sokoto": (13.0059, 5.2476),
+    "Taraba": (7.9994, 10.7740),
+    "Yobe": (12.2939, 11.4390),
     "Zamfara": (12.1222, 6.2236),
 }
 
@@ -269,497 +343,469 @@ DEMO_NIN_RECORDS = {
     "11122233344": {
         "full_name": "Amina Usman",
         "status": "VERIFIED (DEMO)",
-        "photo_url": "https://api.dicebear.com/9.x/initials/svg?seed=Amina%20Usman&backgroundColor=059669",
+        "photo_url": "https://api.dicebear.com/9.x/initials/svg?seed=Amina%20Usman&backgroundColor=16a34a",
     },
     "55566677788": {
         "full_name": "Chinedu Okafor",
         "status": "VERIFIED (DEMO)",
-        "photo_url": "https://api.dicebear.com/9.x/initials/svg?seed=Chinedu%20Okafor&backgroundColor=1e3a8a",
+        "photo_url": "https://api.dicebear.com/9.x/initials/svg?seed=Chinedu%20Okafor&backgroundColor=2563eb",
     },
 }
 
-# ---------------------------------------------------------------------------
-# Background Service Helpers
-# ---------------------------------------------------------------------------
+
 @st.cache_data
 def load_geo_master() -> pd.DataFrame | None:
-    geo_path = Path("geo_master.csv")
-    if geo_path.exists():
-        try:
-            return pd.read_csv(geo_path)
-        except Exception:
-            return None
+    for candidate in ["geo_master.csv", "Nigeria_geo_master.csv"]:
+        p = Path(candidate)
+        if p.exists():
+            try:
+                return pd.read_csv(p)
+            except Exception:
+                return None
     return None
+
 
 def get_states_list(geo_df: pd.DataFrame | None) -> list[str]:
     if geo_df is not None and not geo_df.empty:
         cols = {c.lower(): c for c in geo_df.columns}
-        state_col = cols.get("state")
-        if state_col:
-            states = sorted({str(s).strip() for s in geo_df[state_col].dropna().unique() if str(s).strip()})
-            if states:
-                return states
+        sc = cols.get("state")
+        if sc:
+            vals = sorted({str(s).strip() for s in geo_df[sc].dropna().unique() if str(s).strip()})
+            if vals:
+                return vals
     return sorted(NIGERIA_STATE_CENTERS.keys())
+
 
 def get_lgas_for_state(state_name: str, geo_df: pd.DataFrame | None) -> list[str]:
     if geo_df is not None and not geo_df.empty and state_name:
         cols = {c.lower(): c for c in geo_df.columns}
-        state_col = cols.get("state")
-        lga_col = cols.get("lga")
-        if state_col and lga_col:
-            matches = geo_df[geo_df[state_col].astype(str).str.strip().str.lower() == state_name.strip().lower()]
-            lgas = sorted({str(x).strip() for x in matches[lga_col].dropna().unique() if str(x).strip()})
-            if lgas:
-                return lgas
+        sc = cols.get("state")
+        lc = cols.get("lga")
+        if sc and lc:
+            sub = geo_df[geo_df[sc].astype(str).str.strip().str.lower() == state_name.strip().lower()]
+            vals = sorted({str(x).strip() for x in sub[lc].dropna().unique() if str(x).strip()})
+            if vals:
+                return vals
     return DEFAULT_LGAS.get(state_name, ["Central Zone"])
+
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
-    d_lat = math.radians(lat2 - lat1)
-    d_lon = math.radians(lon2 - lon1)
-    a = math.sin(d_lat/2)**2 + math.cos(p1)*math.cos(p2)*math.sin(d_lon/2)**2
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
 
 def route_security_agency(incident_type: str, description: str) -> str:
     text = f"{incident_type} {description}".lower()
-    if any(k in text for k in ["fire", "blaze", "burning", "explosion", "gas"]):
-        return "Federal & State Fire Service / NEMA"
-    if any(k in text for k in ["crash", "accident", "highway", "collision"]):
-        return "Federal Road Safety Corps (FRSC) / NPF"
-    if any(k in text for k in ["kidnap", "bandit", "robbery", "gun", "attack"]):
-        return "Nigeria Police Force (NPF) / military Joint Task Force (JTF)"
-    if any(k in text for k in ["flood", "collapse", "disaster", "medical", "injury"]):
-        return "National Emergency Management Agency (NEMA) Rescue Team"
-    return "Nigeria Police Force (NPF) Emergency Dispatch Unit"
+    if any(k in text for k in ["fire", "blaze", "burning", "smoke", "explosion", "gas"]):
+        return "Federal / State Fire Service & NEMA"
+    if any(k in text for k in ["accident", "crash", "collision", "highway", "road"]):
+        return "Federal Road Safety Corps (FRSC) & NPF"
+    if any(k in text for k in ["kidnap", "bandit", "robbery", "gun", "attack", "armed"]):
+        return "Nigeria Police Force (NPF), DSS & Joint Task Force"
+    if any(k in text for k in ["flood", "collapse", "medical", "ambulance", "injury"]):
+        return "NEMA / SEMA Emergency Medical & Rescue"
+    return "Nigeria Police Force (NPF) Command Dispatch"
 
-# ---------------------------------------------------------------------------
-# Biometric Identification Identity Validation
-# ---------------------------------------------------------------------------
-def check_nin(nin_string: str) -> dict:
-    cleaned = (nin_string or "").strip()
+
+def verify_nin(nin_val: str) -> dict:
+    cleaned = (nin_val or "").strip()
     if not re.fullmatch(r"\d{11}", cleaned):
         return {
-            "nin": cleaned, "is_valid": False, "verified": False,
-            "name": None, "photo": None, "msg": "Format Alert: Enter an 11-digit NIN."
+            "nin": cleaned,
+            "is_valid": False,
+            "verified": False,
+            "full_name": None,
+            "photo_url": None,
+            "message": "NIN must be 11 digits.",
         }
-    
-    match = DEMO_NIN_RECORDS.get(cleaned)
-    if match:
+    rec = DEMO_NIN_RECORDS.get(cleaned)
+    if rec:
         return {
-            "nin": cleaned, "is_valid": True, "verified": True,
-            "name": match["full_name"], "photo": match["photo_url"],
-            "msg": f"Verification Success: {match['full_name']}"
+            "nin": cleaned,
+            "is_valid": True,
+            "verified": True,
+            "full_name": rec["full_name"],
+            "photo_url": rec["photo_url"],
+            "message": f"Verified: {rec['full_name']}",
         }
-    
     return {
-        "nin": cleaned, "is_valid": True, "verified": False,
-        "name": None, "photo": None, "msg": "Identity Mismatch: NIN not found in master records."
+        "nin": cleaned,
+        "is_valid": True,
+        "verified": False,
+        "full_name": None,
+        "photo_url": None,
+        "message": "Unverified NIN (flagged for review).",
     }
 
-def draw_nin_identity_panel() -> dict:
-    st.markdown("### 🪪 Biometric NIN Validation")
-    st.caption("Secure identity submission for immediate resource allocation.")
-    
-    col_d1, col_d2 = st.columns(2)
-    with col_d1:
-        if st.button("ID Profile #1", use_container_width=True):
-            st.session_state.nin_str_val = "11122233344"
-    with col_d2:
-        if st.button("ID Profile #2", use_container_width=True):
-            st.session_state.nin_str_val = "55566677788"
 
-    nin_input = st.text_input(
-        "NIN",
-        key="nin_str_val",
-        max_chars=11,
-        placeholder="Input 11-digit number...",
-        label_visibility="collapsed"
-    )
-    
-    result = check_nin(nin_input)
-    if not nin_input.strip():
-        st.info("Input NIN or choose a test profile above.")
-        return result
-        
-    if not result["is_valid"]:
-        st.error(result["msg"])
-    elif result["verified"]:
-        st.success(result["msg"])
-        col_img, col_txt = st.columns([1, 2.2])
-        with col_img:
-            if result["photo"]:
-                st.image(result["photo"], width=72)
-        with col_txt:
-            st.markdown(f"**Full Name:**\n{result['name']}")
-            st.markdown("**Validation:** `ACTIVE`")
-    else:
-        st.warning(result["msg"])
-        
-    return result
-
-# ---------------------------------------------------------------------------
-# Dynamic Interactive Mapping & Spatial Audits
-# ---------------------------------------------------------------------------
-def evaluate_geospatial_audit(gps_lat: float | None, gps_lon: float | None, state: str, lga: str | None, geo_df: pd.DataFrame | None) -> dict:
+def check_location_mismatch(
+    gps_lat: float | None,
+    gps_lon: float | None,
+    state_name: str,
+    lga_name: str | None,
+    geo_df: pd.DataFrame | None,
+) -> dict:
     if gps_lat is None or gps_lon is None:
-        return {"status": "NO_TELEMETRY", "is_mismatch": False, "msg": "Awaiting device lock in step 1."}
-        
-    if state and geo_df is not None and not geo_df.empty:
+        return {
+            "status": "NO_GPS",
+            "is_mismatch": False,
+            "message": "GPS not locked yet. Click the GPS button to verify location.",
+        }
+    coords = None
+    if geo_df is not None and not geo_df.empty and state_name:
         cols = {c.lower(): c for c in geo_df.columns}
-        sc, lc, ltc, lnc = cols.get("state"), cols.get("lga"), cols.get("lat") or cols.get("latitude"), cols.get("lon") or cols.get("longitude")
-        
+        sc = cols.get("state")
+        lc = cols.get("lga")
+        ltc = cols.get("lat") or cols.get("latitude")
+        lnc = cols.get("lon") or cols.get("lng") or cols.get("longitude")
         if sc and ltc and lnc:
-            matched_state = geo_df[geo_df[sc].astype(str).str.strip().str.lower() == state.strip().lower()]
-            if lga and lc:
-                matched_lga = matched_state[matched_state[lc].astype(str).str.strip().str.lower() == lga.strip().lower()]
-                if not matched_lga.empty:
-                    matched_state = matched_lga
-            
-            if not matched_state.empty:
-                r_lat = float(pd.to_numeric(matched_state[ltc], errors="coerce").dropna().mean())
-                r_lon = float(pd.to_numeric(matched_state[lnc], errors="coerce").dropna().mean())
-                if not (math.isnan(r_lat) or math.isnan(r_lon)):
-                    dist = round(haversine_km(gps_lat, gps_lon, r_lat, r_lon), 1)
-                    if dist > 85.0:
-                        return {
-                            "status": "MISMATCH_ALERT", "is_mismatch": True, "dist": dist,
-                            "msg": f"Discrepancy: Location is ~{dist} km from current coordinates."
-                        }
-                    return {
-                        "status": "MATCHED", "is_mismatch": False, "dist": dist,
-                        "msg": f"Matching confirmation: Coordinates verified (~{dist} km)."
-                    }
-                    
-    c_state = (state or "").strip()
-    s_coords = next((coords for n, coords in NIGERIA_STATE_CENTERS.items() if n.lower() == c_state.lower()), None)
-    if not s_coords:
-        return {"status": "UNAUDITED", "is_mismatch": False, "msg": "Audit verification unavailable."}
-        
-    dist = round(haversine_km(gps_lat, gps_lon, s_coords[0], s_coords[1]), 1)
+            sub = geo_df[geo_df[sc].astype(str).str.strip().str.lower() == state_name.strip().lower()]
+            if lga_name and lc:
+                lsub = sub[sub[lc].astype(str).str.strip().str.lower() == lga_name.strip().lower()]
+                if not lsub.empty:
+                    sub = lsub
+            if not sub.empty:
+                la = float(pd.to_numeric(sub[ltc], errors="coerce").dropna().mean())
+                lo = float(pd.to_numeric(sub[lnc], errors="coerce").dropna().mean())
+                if not (math.isnan(la) or math.isnan(lo)):
+                    coords = (la, lo)
+    if coords is None:
+        coords = NIGERIA_STATE_CENTERS.get(state_name, (9.0765, 7.3986))
+
+    dist = round(haversine_km(gps_lat, gps_lon, coords[0], coords[1]), 1)
     if dist > 85.0:
-         return {
-            "status": "MISMATCH_ALERT", "is_mismatch": True, "dist": dist,
-            "msg": f"Telemetry Mismatch: Lock is ~{dist} km away."
-         }
+        return {
+            "status": "MISMATCH",
+            "is_mismatch": True,
+            "message": f"Location mismatch: GPS is ~{dist} km from {lga_name or state_name}, {state_name}.",
+        }
     return {
-        "status": "MATCHED", "is_mismatch": False, "dist": dist,
-        "msg": f"Identity matches locked coordinates (~{dist} km)."
+        "status": "MATCHED",
+        "is_mismatch": False,
+        "message": f"Location verified: GPS is ~{dist} km from {lga_name or state_name}, {state_name}.",
     }
 
-def determine_dot_centroid(state: str, lga: str | None, geo_df: pd.DataFrame | None) -> tuple[float, float, str]:
-    if geo_df is not None and not geo_df.empty and state:
-        cols = {c.lower(): c for c in geo_df.columns}
-        sc, lc, ltc, lnc = cols.get("state"), cols.get("lga"), cols.get("lat") or cols.get("latitude"), cols.get("lon") or cols.get("longitude")
-        if sc and ltc and lnc:
-            st_matches = geo_df[geo_df[sc].astype(str).str.strip().str.lower() == state.strip().lower()]
-            if lga and lc:
-                lga_matches = st_matches[st_matches[lc].astype(str).str.strip().str.lower() == lga.strip().lower()]
-                if not lga_matches.empty:
-                    la = float(pd.to_numeric(lga_matches[ltc], errors="coerce").dropna().mean())
-                    lo = float(pd.to_numeric(lga_matches[lnc], errors="coerce").dropna().mean())
-                    if not (math.isnan(la) or math.isnan(lo)):
-                        return la, lo, f"{lga}, {state}"
-            if not st_matches.empty:
-                la = float(pd.to_numeric(st_matches[ltc], errors="coerce").dropna().mean())
-                lo = float(pd.to_numeric(st_matches[lnc], errors="coerce").dropna().mean())
-                if not (math.isnan(la) or math.isnan(lo)):
-                    return la, lo, f"{lga}, {state}" if lga else state
-                    
-    cs = (state or "FCT").strip()
-    for name, crd in NIGERIA_STATE_CENTERS.items():
-        if name.lower() == cs.lower():
-            return crd[0], crd[1], f"{lga}, {name}" if lga else name
-    return 9.0765, 7.3986, "FCT (Abuja)"
 
-def render_tactical_visual_map(state: str, lga: str | None, geo_df: pd.DataFrame | None, gps_lat: float | None, gps_lon: float | None):
-    t_lat, t_lon, label = determine_dot_centroid(state, lga, geo_df)
-    layers = []
-    
-    # Selected state center
-    layers.append(pdk.Layer(
-        "ScatterplotLayer",
-        data=pd.DataFrame([{"lat": t_lat, "lon": t_lon, "lbl": f"Emergency Point: {label}"}]),
-        get_position="[lon, lat]",
-        get_color="[239, 68, 68, 250]",
-        get_radius=15000,
-        pickable=True
-    ))
-    
-    # Active user trace location
-    if gps_lat is not None and gps_lon is not None:
-        layers.append(pdk.Layer(
-            "ScatterplotLayer",
-            data=pd.DataFrame([{"lat": gps_lat, "lon": gps_lon, "lbl": "Verified telemetry lock"}]),
-            get_position="[lon, lat]",
-            get_color="[59, 130, 246, 210]",
-            get_radius=9000,
-            pickable=True
-        ))
-        
-    st.caption(f"🔴 Selected Coordinate Pin: {label} ({t_lat:.4f}, {t_lon:.4f}) {' | 🔵 Telemetry Locked' if gps_lat else ''}")
-    st.pydeck_chart(pdk.Deck(
-        map_style="mapbox://styles/mapbox/dark-v10",
-        layers=layers,
-        initial_view_state=pdk.ViewState(latitude=t_lat, longitude=t_lon, zoom=7.2 if lga else 6.2, pitch=0),
-        tooltip={"text": "{lbl}"}
-    ), use_container_width=True)
+def get_target_coords(state_name: str, lga_name: str | None, geo_df: pd.DataFrame | None) -> tuple[float, float, str]:
+    if geo_df is not None and not geo_df.empty and state_name:
+        cols = {c.lower(): c for c in geo_df.columns}
+        sc = cols.get("state")
+        lc = cols.get("lga")
+        ltc = cols.get("lat") or cols.get("latitude")
+        lnc = cols.get("lon") or cols.get("lng") or cols.get("longitude")
+        if sc and ltc and lnc:
+            sub = geo_df[geo_df[sc].astype(str).str.strip().str.lower() == state_name.strip().lower()]
+            if lga_name and lc:
+                lsub = sub[sub[lc].astype(str).str.strip().str.lower() == lga_name.strip().lower()]
+                if not lsub.empty:
+                    la = float(pd.to_numeric(lsub[ltc], errors="coerce").dropna().mean())
+                    lo = float(pd.to_numeric(lsub[lnc], errors="coerce").dropna().mean())
+                    if not (math.isnan(la) or math.isnan(lo)):
+                        return la, lo, f"{lga_name}, {state_name}"
+            if not sub.empty:
+                la = float(pd.to_numeric(sub[ltc], errors="coerce").dropna().mean())
+                lo = float(pd.to_numeric(sub[lnc], errors="coerce").dropna().mean())
+                if not (math.isnan(la) or math.isnan(lo)):
+                    return la, lo, f"{lga_name}, {state_name}" if lga_name else state_name
+
+    la, lo = NIGERIA_STATE_CENTERS.get(state_name, (9.0765, 7.3986))
+    lbl = f"{lga_name}, {state_name}" if lga_name else state_name
+    return la, lo, lbl
+
 
 # ---------------------------------------------------------------------------
-# Interface Orchestrator Layout
+# Session State & Data Initialization
 # ---------------------------------------------------------------------------
 if "dispatched_reports" not in st.session_state:
     st.session_state.dispatched_reports = []
-    
-geo_df = load_geo_master()
-states_master = get_states_list(geo_df)
+if "nin_input_val" not in st.session_state:
+    st.session_state.nin_input_val = ""
+if "live_dispatch_sent" not in st.session_state:
+    st.session_state.live_dispatch_sent = False
 
-# Top Nav HUD and Control Bar
+geo_df = load_geo_master()
+states_list = get_states_list(geo_df)
+
+# ---------------------------------------------------------------------------
+# Left Sidebar (Reference Layout)
+# ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown(
         """
-        <div class="logo-container">
-            <img src="https://upload.wikimedia.org/wikipedia/commons/7/70/Coat_of_arms_of_Nigeria.svg" width="48" style="filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.4));" />
+        <div class="brand-wrap">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/7/70/Coat_of_arms_of_Nigeria.svg" width="44" />
             <div>
-                <div class="ai-dispatch-title">Nigeria Emergency</div>
-                <div class="ai-dispatch-sub">AI Dispatch Center</div>
+                <p class="brand-title">Nigeria<br><span class="brand-green">Emergency</span><br>AI Dispatch</p>
             </div>
         </div>
+        <p class="brand-tagline">Fast Response. Safer Nigeria.</p>
         """,
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
-    
-    view_tier = st.radio(
-        "NAVIGATION",
-        ["Dashboard", "Incident Dispatch", "Responder Command Feed"],
-        index=1,
-        label_visibility="collapsed"
+
+    nav_section = st.radio(
+        "Navigation",
+        [
+            "Dashboard",
+            "Live Incidents (12)",
+            "Dispatch Center",
+            "Analytics",
+            "Reports",
+            "Settings",
+        ],
+        index=0,
+        label_visibility="collapsed",
     )
-    
-    st.divider()
-    id_package = draw_nin_sidebar = draw_nin_identity_panel()
-    st.divider()
-    st.caption("🚨 Hotlines: **112** (Nigeria Toll-Free)")
 
-# Core HUD Panels
-st.markdown(
-    """
-    <div class="stats-grid">
-        <div class="stat-card red">
-            <div>
-                <p class="stat-label">Active Incidents</p>
-                <h3 class="stat-val">24</h3>
-            </div>
-            <span class="stat-trend up">↑ +2</span>
-        </div>
-        <div class="stat-card green">
-            <div>
-                <p class="stat-label">Resolved Today</p>
-                <h3 class="stat-val">187</h3>
-            </div>
-            <span class="stat-trend up">↑ +12</span>
-        </div>
-        <div class="stat-card blue">
-            <div>
-                <p class="stat-label">Response Time</p>
-                <h3 class="stat-val">3.5 min</h3>
-            </div>
-            <span class="stat-trend down">↓ -0.8</span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+    st.markdown("---")
+    st.markdown("**NIN Verification**")
+    c_d1, c_d2 = st.columns(2)
+    with c_d1:
+        if st.button("Demo #1", use_container_width=True):
+            st.session_state.nin_input_val = "11122233344"
+    with c_d2:
+        if st.button("Demo #2", use_container_width=True):
+            st.session_state.nin_input_val = "55566677788"
 
-if view_tier == "Dashboard":
-    # Complete high-level executive report panel
-    st.subheader("Operational Readiness Control Panel")
-    st.info("Select navigation view in the sidebar to review live dispatches and respond to incoming feeds.")
-    
-elif view_tier == "Incident Dispatch":
-    sec_left, sec_right = st.columns([1.1, 0.9], gap="medium")
-    
-    with sec_left:
-        # Step 1: Device Telemetry Location Capture
-        st.markdown(
-            """
-            <div class="cyber-card">
-                <span class="cyber-badge">Telemetry Status</span>
-                <p style="font-size: 1.05rem; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Capturing Live Coordinate Geolocation</p>
-                <p style="font-size: 0.82rem; color: #94a3b8; margin: 0;">Provide temporary browser access to verify your actual physical threat presence.</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        telemetry_capture = streamlit_geolocation()
-        device_lat = float(telemetry_capture["latitude"]) if isinstance(telemetry_capture, dict) and telemetry_capture.get("latitude") is not None else None
-        device_lon = float(telemetry_capture["longitude"]) if isinstance(telemetry_capture, dict) and telemetry_capture.get("longitude") is not None else None
-        
-        if device_lat is not None and device_lon is not None:
-            st.success(f"Locked Network coordinates: Lat {device_lat:.4f}, Lon {device_lon:.4f}")
+    nin_val = st.text_input(
+        "11-Digit NIN",
+        key="nin_input_val",
+        max_chars=11,
+        placeholder="Enter 11-digit NIN...",
+    )
+    nin_info = verify_nin(nin_val)
+    if nin_val.strip():
+        if not nin_info["is_valid"]:
+            st.error(nin_info["message"])
+        elif nin_info["verified"]:
+            st.success(nin_info["message"])
+            if nin_info["photo_url"]:
+                st.image(nin_info["photo_url"], width=68)
         else:
-            st.info("Browser checking trace permissions. Grant lock approval.")
-            
-        # Step 2: Emergency Details Input Form
-        st.markdown(
-            """
-            <div class="cyber-card">
-                <span class="cyber-badge">Classification</span>
-                <p style="font-size: 1.05rem; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Locality & Hazard Classifications</p>
-                <p style="font-size: 0.82rem; color: #94a3b8; margin: 0;">Specify coordinates. Submissions automatically activate localized agency support.</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        
-        row_st, row_lga = st.columns(2)
-        with row_st:
-            d_index = states_master.index("FCT") if "FCT" in states_master else 0
-            chosen_state = st.selectbox("Hazard State", options=states_master, index=d_index)
-        with row_lga:
-            chosen_lga = st.selectbox("LGA / Area Zone", options=get_lgas_for_state(chosen_state, geo_df))
-            
-        alert_category = st.selectbox(
-            "Crisis Tier Threat Class",
-            [
-                "Armed Assault / Kidnapping",
-                "Severe Fire Outbreak / Gas Ignitions",
-                "High-Speed Highway Vehicle Crushes",
-                "Disaster Fluvial Flooding / Structural Collapse",
-                "Critical Medical Urgent Need Case"
-            ]
-        )
-        
-        spatial_audit = evaluate_geospatial_audit(device_lat, device_lon, chosen_state, chosen_lga, geo_df)
-        if spatial_audit["status"] == "MISMATCH_ALERT":
-            st.warning(spatial_audit["msg"])
-        elif spatial_audit["status"] == "MATCHED":
-            st.success(spatial_audit["msg"])
-        else:
-            st.info(spatial_audit["msg"])
-            
-        # Step 3: Situation Report Capture and Send Button
-        st.markdown(
-            """
-            <div class="cyber-card">
-                <span class="cyber-badge">Visuals & Context</span>
-                <p style="font-size: 1.05rem; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Camera Evidence Capture & Situation Brief</p>
-                <p style="font-size: 0.82rem; color: #94a3b8; margin: 0;">Take real-time photo confirmation (if safe) and mention specific landmarks.</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        
-        captured_image = st.camera_input("Optical scene capture")
-        visual_situation = st.text_area("Critical situation description and landmark indications", placeholder="Enter specific landmark Details...", height=105)
-        
-        destination_agency = route_security_agency(alert_category, visual_situation)
-        st.info(f"👉 Recommended Auto-Routing Target: **{destination_agency}**")
-        
-        if st.button("🚨 DISPATCH EMERGENCY ALERT NOW", type="primary", use_container_width=True):
-            if not id_package.get("is_valid"):
-                st.error("Submission requires a valid 11-digit NIN.")
-            elif not visual_situation.strip():
-                st.error("Identify at least a minor specific incident brief.")
-            else:
-                dispatch_ticket = {
-                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "nin": id_package.get("nin"),
-                    "reporter": id_package.get("name") or "System Record-Linked Alert",
-                    "id_state": id_package.get("verified"),
-                    "id_img": id_package.get("photo"),
-                    "state": chosen_state,
-                    "lga": chosen_lga,
-                    "device_lat": device_lat,
-                    "device_lon": device_lon,
-                    "audit_class": spatial_audit["status"],
-                    "audit_details": spatial_audit["msg"],
-                    "threat": alert_category,
-                    "details": visual_situation.strip(),
-                    "routing": destination_agency,
-                    "shot": captured_image.getvalue() if captured_image is not None else None
-                }
-                st.session_state.dispatched_reports.insert(0, dispatch_ticket)
-                st.success(f"Broadcasting alarm status directly to responders. Resource mobilization underway.")
-                
-    with sec_right:
-        st.markdown(
-            """
-            <div class="cyber-card">
-                <span class="cyber-badge">Real-Time Tracker Map</span>
-                <p style="font-size: 1.05rem; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Dynamic Geographic Response Pin</p>
-                <p style="font-size: 0.82rem; color: #94a3b8; margin: 0;">Red dot moves dynamically across Nigeria's 36 states and FCT based on your selections.</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        render_tactical_visual_map(chosen_state, chosen_lga, geo_df, device_lat, device_lon)
-        
-        st.markdown(
-            f"""
-            <div class="cyber-card">
-                <span class="cyber-badge">Summary Information Preview</span>
-                <p style="font-size: 1.05rem; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Dispatch Ticket Summary</p>
-                <p style="font-size: 0.85rem; color: #94a3b8; margin: 0; line-height: 1.6;">
-                    <strong>Hazard Zone:</strong> {chosen_lga}, {chosen_state}<br>
-                    <strong>Classification Tier:</strong> {alert_category}<br>
-                    <strong>National ID Record:</strong> {id_package.get('nin') or 'Unknown Entry'} ({'Verified' if id_package.get('verified') else 'Awaiting Validation'})<br>
-                    <strong>Image Evidence:</strong> {'Confirmed attached ✅' if captured_image is not None else 'Unsubmitted'}
-                </p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
+            st.warning(nin_info["message"])
 
-else:
     st.markdown(
         """
-        <div class="cyber-card">
-            <span class="cyber-badge">Control HUD Panel</span>
-            <p style="font-size: 1.1rem; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Incoming Rapid Response Live Alerts Feed</p>
-            <p style="font-size: 0.82rem; color: #94a3b8; margin: 0;">Coordinate deployment resources based on biometric and geospatial verification data.</p>
+        <div class="support-box">
+            <div class="support-sub">24/7 Support</div>
+            <div class="support-num">112</div>
+            <div class="support-sub">Nationwide</div>
         </div>
         """,
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
-    
-    threat_log = st.session_state.dispatched_reports
-    if not threat_log:
-        st.info("Operational logs report no ongoing incidents. Use Incident Dispatch to initiate simulated data.")
-    else:
-        for ind, doc in enumerate(threat_log, start=1):
-            with st.container(border=True):
-                st.markdown(f"### ⚡ INCIDENT REPORT TICKET #{ind} - {doc['threat']}")
-                col_c1, col_c2 = st.columns([2, 1])
-                with col_c1:
-                    st.markdown(f"**Dispatched Stamp:** {doc['timestamp']}")
-                    st.markdown(f"**Target Zone:** {doc['lga']}, {doc['state']}")
-                    st.markdown(f"**Dispatched Support Routing:** {doc['routing']}")
-                    st.markdown(f"**Identity Tracker:** {doc['reporter']} (`{doc['nin']}`) — {'Verified' if doc['id_state'] else 'Audit Priority Flag'}")
-                    st.markdown(f"**Audit Telemetry Info:** {doc['audit_details']}")
-                    st.markdown(f"**Crisis Event details:** {doc['details']}")
-                with col_c2:
-                    if doc.get("shot"):
-                        st.image(doc["shot"], caption="Verified dispatch optical evidence", use_container_width=True)
-                    elif doc.get("id_img"):
-                        st.image(doc["id_img"], caption="Matched NIN identity picture", width=120)
 
 # ---------------------------------------------------------------------------
-# Dynamic Footing Slogan Badge Graphics
+# Top Bar & 3 KPI Cards
 # ---------------------------------------------------------------------------
+active_count = 24 + len(st.session_state.dispatched_reports)
+resolved_count = 187
+
 st.markdown(
     """
-    <div class="footer-banner">
-        <div class="footer-left">
-            <div class="ai-pulsar"></div>
-            <p style="font-size: 0.85rem; font-weight: 600; margin: 0; color: #ffffff;">Powered by AI • Built for a Safer Nigeria</p>
-        </div>
-        <div style="font-size: 0.78rem; color: #10b981; font-weight: 700; display: flex; gap: 16px;">
-            <span>🛡️ Real-Time Dispatch</span>
-            <span>📍 Smart Location Tracking</span>
-            <span>⚡ Faster Emergency Response</span>
+    <div class="topbar-card">
+        <div class="search-pill">Search location, incident...</div>
+        <div class="topbar-right">
+            <span class="online-status">Online</span>
+            <span>Alerts <span class="bell-badge">3</span></span>
+            <span><strong>Hamza</strong> <span style="color:#94a3b8;">Admin</span></span>
         </div>
     </div>
     """,
-    unsafe_allow_html=True
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    f"""
+    <div class="kpi-row">
+        <div class="kpi-card kpi-red">
+            <div>
+                <p class="kpi-label">Active Incidents</p>
+                <p class="kpi-value">{active_count}</p>
+            </div>
+            <span class="kpi-delta-up">↑ +{2 + len(st.session_state.dispatched_reports)}</span>
+        </div>
+        <div class="kpi-card kpi-green">
+            <div>
+                <p class="kpi-label">Resolved Today</p>
+                <p class="kpi-value">{resolved_count}</p>
+            </div>
+            <span class="kpi-delta-up">↑ +12</span>
+        </div>
+        <div class="kpi-card kpi-blue">
+            <div>
+                <p class="kpi-label">Response Time</p>
+                <p class="kpi-value">3.5 min</p>
+            </div>
+            <span class="kpi-delta-down">↓ -0.8</span>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------------
+# Main Grid: Map + Live Dispatch Card (Top) & Incident Breakdown + Top Regions
+# ---------------------------------------------------------------------------
+col_main, col_side = st.columns([1.65, 1.0], gap="medium")
+
+with col_main:
+    st.markdown('<div class="panel-card"><p class="panel-title">Nigeria Live Incident Map</p>', unsafe_allow_html=True)
+
+    loc_col1, loc_col2 = st.columns(2)
+    with loc_col1:
+        default_state_idx = states_list.index("FCT") if "FCT" in states_list else 0
+        selected_state = st.selectbox("State", options=states_list, index=default_state_idx)
+    with loc_col2:
+        lgas_list = get_lgas_for_state(selected_state, geo_df)
+        selected_lga = st.selectbox("LGA", options=lgas_list)
+
+    t_lat, t_lon, target_label = get_target_coords(selected_state, selected_lga, geo_df)
+    geo_lock = streamlit_geolocation()
+    gps_lat = float(geo_lock["latitude"]) if isinstance(geo_lock, dict) and geo_lock.get("latitude") is not None else None
+    gps_lon = float(geo_lock["longitude"]) if isinstance(geo_lock, dict) and geo_lock.get("longitude") is not None else None
+
+    audit = check_location_mismatch(gps_lat, gps_lon, selected_state, selected_lga, geo_df)
+    if audit["status"] == "MATCHED":
+        st.success(audit["message"])
+    elif audit["status"] == "MISMATCH":
+        st.warning(audit["message"])
+
+    map_points = [
+        {"lat": t_lat, "lon": t_lon, "color": [239, 68, 68, 240], "radius": 22000, "name": f"Selected: {target_label}"},
+        {"lat": 6.5244, "lon": 3.3792, "color": [34, 197, 94, 210], "radius": 15000, "name": "Lagos Node"},
+        {"lat": 12.0022, "lon": 8.5920, "color": [239, 68, 68, 210], "radius": 15000, "name": "Kano Node"},
+        {"lat": 4.8396, "lon": 6.9112, "color": [34, 197, 94, 210], "radius": 15000, "name": "Rivers Node"},
+    ]
+    if gps_lat is not None and gps_lon is not None:
+        map_points.append(
+            {"lat": gps_lat, "lon": gps_lon, "color": [59, 130, 246, 230], "radius": 14000, "name": "Device GPS"}
+        )
+
+    st.pydeck_chart(
+        pdk.Deck(
+            layers=[
+                pdk.Layer(
+                    "ScatterplotLayer",
+                    data=pd.DataFrame(map_points),
+                    get_position="[lon, lat]",
+                    get_color="color",
+                    get_radius="radius",
+                    pickable=True,
+                )
+            ],
+            initial_view_state=pdk.ViewState(latitude=t_lat, longitude=t_lon, zoom=6.0, pitch=0),
+            tooltip={"text": "{name}"},
+        ),
+        use_container_width=True,
+    )
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    # Bottom Row: Incident Types + Top Regions
+    b_col1, b_col2 = st.columns(2, gap="medium")
+    with b_col1:
+        st.markdown('<div class="panel-card"><p class="panel-title">Incident Types (24 Active)</p>', unsafe_allow_html=True)
+        types_df = pd.DataFrame(
+            {"Type": ["Accident", "Medical", "Security", "Fire"], "Share (%)": [40, 30, 20, 10]}
+        ).set_index("Type")
+        st.bar_chart(types_df, height=160)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with b_col2:
+        st.markdown('<div class="panel-card"><p class="panel-title">Top Regions</p>', unsafe_allow_html=True)
+        regions_df = pd.DataFrame(
+            {"Region": ["Lagos", "Abuja", "Kano", "Rivers", "Oyo"], "Incidents": [42, 36, 28, 24, 20]}
+        ).set_index("Region")
+        st.bar_chart(regions_df, height=160)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+with col_side:
+    st.markdown(
+        """
+        <div class="panel-card">
+            <p class="panel-title">Live Dispatch</p>
+            <img src="https://images.unsplash.com/photo-1587745416684-479531c94c79?auto=format&fit=crop&w=800&q=80"
+                 style="width:100%; height:150px; object-fit:cover; border-radius:10px; margin-bottom:10px;" />
+            <p style="font-size:1.05rem; font-weight:800; color:#ffffff; margin:0;">Accident Alert</p>
+            <p class="panel-sub" style="margin:4px 0 10px 0;">Gwarinpa, Abuja • 2 min ago</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if st.button("Send Response", use_container_width=True):
+        st.session_state.live_dispatch_sent = True
+    if st.session_state.live_dispatch_sent:
+        st.success("Response unit dispatched to Gwarinpa, Abuja.")
+
+    st.markdown('<div class="panel-card"><p class="panel-title">Submit Emergency Alert</p>', unsafe_allow_html=True)
+    incident_type = st.selectbox(
+        "Category",
+        [
+            "Accident Alert",
+            "Armed Robbery / Banditry / Kidnapping",
+            "Fire Outbreak",
+            "Flood / Medical Emergency",
+        ],
+    )
+    evidence_photo = st.camera_input("Incident Photo")
+    description = st.text_area("Situation & Landmarks", placeholder="Describe incident and landmarks...", height=80)
+    agency = route_security_agency(incident_type, description)
+    st.caption(f"Routing to: {agency}")
+
+    if st.button("Dispatch Emergency Alert Now", type="primary", use_container_width=True):
+        if not nin_info["is_valid"]:
+            st.error("Enter a valid 11-digit NIN in the sidebar first.")
+        elif not description.strip():
+            st.error("Enter situation details before dispatching.")
+        else:
+            st.session_state.dispatched_reports.insert(
+                0,
+                {
+                    "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "state": selected_state,
+                    "lga": selected_lga,
+                    "type": incident_type,
+                    "agency": agency,
+                    "reporter": nin_info["full_name"] or nin_info["nin"],
+                    "description": description.strip(),
+                    "photo": evidence_photo.getvalue() if evidence_photo is not None else None,
+                },
+            )
+            st.success(f"Alert dispatched to {agency}.")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------------
+# Recent Dispatches (If Any Sent During Session)
+# ---------------------------------------------------------------------------
+if st.session_state.dispatched_reports:
+    st.markdown('<div class="panel-card"><p class="panel-title">Recent Dispatches</p>', unsafe_allow_html=True)
+    for idx, rep in enumerate(st.session_state.dispatched_reports, start=1):
+        st.markdown(
+            f"**#{idx} — {rep['type']}** ({rep['lga']}, {rep['state']}) • {rep['time']} • *{rep['agency']}* — {rep['description']}"
+        )
+        if rep.get("photo"):
+            st.image(rep["photo"], width=180)
+    st.markdown("</div>", unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------------
+# Bottom Banner (Reference Layout)
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <div class="bottom-ai-banner">
+        <div>
+            <p class="banner-title">Powered by AI • Built for a <span class="banner-green">Safer Nigeria</span></p>
+        </div>
+        <div class="banner-checks">
+            <span>✓ Real-Time Dispatch</span>
+            <span>✓ Smart Location Tracking</span>
+            <span>✓ Faster Emergency Response</span>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
