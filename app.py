@@ -4,15 +4,13 @@ import pickle
 import re
 import sqlite3
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
-import numpy as np
 import pandas as pd
 import streamlit as st
 from PIL import Image
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
 
 APP_TITLE = "Nigeria Emergency AI Dispatch"
 DB_PATH = "nigeria_emergency_master.db"
@@ -26,6 +24,35 @@ CATEGORIES: List[str] = [
     "Flood / Medical Emergency",
 ]
 
+# Multi-word phrases checked first so words like "heart attack" or "car fire"
+# never get misread as single-word security or accident terms.
+PHRASE_TO_CATEGORY: List[Tuple[str, str]] = [
+    ("heart attack", "Flood / Medical Emergency"),
+    ("chest pain", "Flood / Medical Emergency"),
+    ("shortness of breath", "Flood / Medical Emergency"),
+    ("fainted", "Flood / Medical Emergency"),
+    ("passed out", "Flood / Medical Emergency"),
+    ("medical emergency", "Flood / Medical Emergency"),
+    ("flash flood", "Flood / Medical Emergency"),
+    ("building on fire", "Fire Outbreak"),
+    ("building is on fire", "Fire Outbreak"),
+    ("house on fire", "Fire Outbreak"),
+    ("on fire", "Fire Outbreak"),
+    ("gas leak", "Fire Outbreak"),
+    ("gas explosion", "Fire Outbreak"),
+    ("fire outbreak", "Fire Outbreak"),
+    ("car accident", "Accident Alert"),
+    ("road accident", "Accident Alert"),
+    ("traffic accident", "Accident Alert"),
+    ("hit and run", "Accident Alert"),
+    ("car crash", "Accident Alert"),
+    ("road crash", "Accident Alert"),
+    ("armed robbery", "Armed Robbery / Banditry / Kidnapping"),
+    ("kidnap attempt", "Armed Robbery / Banditry / Kidnapping"),
+    ("bandit attack", "Armed Robbery / Banditry / Kidnapping"),
+    ("gunshots heard", "Armed Robbery / Banditry / Kidnapping"),
+]
+
 CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "Fire Outbreak": (
         "fire",
@@ -33,46 +60,57 @@ CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "blaze",
         "smoke",
         "flames",
+        "flame",
         "explosion",
         "exploded",
-        "gas leak",
         "inferno",
-        "on fire",
+        "burn",
+        "burnt",
     ),
     "Accident Alert": (
         "accident",
         "crash",
+        "crashed",
         "collision",
+        "collided",
         "pileup",
         "overturned",
-        "hit and run",
         "car",
         "vehicle",
+        "vehicles",
         "lorry",
         "truck",
         "bus",
+        "keke",
+        "okada",
         "highway",
+        "expressway",
         "road",
     ),
     "Armed Robbery / Banditry / Kidnapping": (
         "robbery",
+        "robber",
         "robbers",
         "armed",
         "bandit",
+        "bandits",
         "banditry",
         "kidnap",
         "kidnapped",
         "kidnapping",
         "gunfire",
         "gunshots",
+        "gunshot",
         "shooting",
+        "gunmen",
         "hostage",
         "abduction",
-        "attack",
+        "abducted",
     ),
     "Flood / Medical Emergency": (
         "flood",
         "flooding",
+        "flooded",
         "submerged",
         "overflow",
         "ambulance",
@@ -83,8 +121,16 @@ CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "collapse",
         "collapsed",
         "medical",
+        "doctor",
+        "hospital",
+        "stroke",
+        "seizure",
         "drowning",
+        "drown",
         "trapped",
+        "heart",
+        "patient",
+        "sick",
     ),
 }
 
@@ -239,6 +285,8 @@ def _build_training_corpus() -> Tuple[List[str], List[str]]:
         ("hostage situation and gunfire reported", "Armed Robbery / Banditry / Kidnapping"),
         ("banditry attack and abduction of travelers", "Armed Robbery / Banditry / Kidnapping"),
         # Flood / Medical Emergency
+        ("someone is having heart attack", "Flood / Medical Emergency"),
+        ("person having chest pain and collapsed", "Flood / Medical Emergency"),
         ("heavy flooding submerged houses and streets", "Flood / Medical Emergency"),
         ("flash flood trapping families water rising", "Flood / Medical Emergency"),
         ("person collapsed needs urgent ambulance", "Flood / Medical Emergency"),
@@ -246,9 +294,7 @@ def _build_training_corpus() -> Tuple[List[str], List[str]]:
         ("drowning emergency and flood rescue needed", "Flood / Medical Emergency"),
         ("unconscious patient urgent medical care", "Flood / Medical Emergency"),
     ]
-    texts = [t for t, _ in samples]
-    labels = [y for _, y in samples]
-    return texts, labels
+    return [t for t, _ in samples], [y for _, y in samples]
 
 
 @st.cache_resource
@@ -261,7 +307,9 @@ def load_or_init_model() -> Dict[str, Any]:
                 return {
                     "model": obj["model"],
                     "vectorizer": obj["vectorizer"],
-                    "classes": list(obj.get("classes") or getattr(obj["model"], "classes_", CATEGORIES)),
+                    "classes": list(
+                        obj.get("classes") or getattr(obj["model"], "classes_", CATEGORIES)
+                    ),
                     "source": "pickle_bundle",
                 }
             if hasattr(obj, "predict_proba"):
@@ -291,22 +339,33 @@ def _tokenize_words(text: str) -> List[str]:
     return re.findall(r"[a-z0-9']+", text.lower())
 
 
-def _detect_keyword_categories(text: str) -> Dict[str, int]:
+def _analyze_text_signal(text: str) -> Tuple[Dict[str, int], str | None]:
     lowered = text.lower()
-    words = set(_tokenize_words(lowered))
     scores: Dict[str, int] = {}
-    for cat, phrases in CATEGORY_KEYWORDS.items():
-        hits = 0
-        for phrase in phrases:
-            if " " in phrase:
-                if phrase in lowered:
-                    hits += 2
+    matched_phrase_cat: str | None = None
+
+    # Mask matched multi-word phrases so substrings (like "attack" inside "heart attack")
+    # cannot falsely trigger another emergency class.
+    masked = lowered
+    for phrase, cat in PHRASE_TO_CATEGORY:
+        if phrase in masked:
+            scores[cat] = scores.get(cat, 0) + 4
+            if matched_phrase_cat is None:
+                matched_phrase_cat = cat
+            masked = masked.replace(phrase, " ")
+
+    words = set(_tokenize_words(masked))
+    for cat, kw_list in CATEGORY_KEYWORDS.items():
+        for kw in kw_list:
+            if " " in kw:
+                if kw in masked:
+                    scores[cat] = scores.get(cat, 0) + 3
             else:
-                if phrase in words:
-                    hits += 1
-        if hits > 0:
-            scores[cat] = hits
-    return scores
+                if kw in words:
+                    scores[cat] = scores.get(cat, 0) + 2
+
+    top_cat = max(scores, key=scores.get) if scores else None
+    return scores, top_cat
 
 
 def evaluate_prediction(
@@ -322,14 +381,13 @@ def evaluate_prediction(
             "predicted_category": cat,
             "effective_category": cat,
             "target_agency": AGENCY_ROUTING[cat],
-            "confidence": 0.12,
+            "confidence": 0.10,
             "mismatch": False,
             "low_confidence": True,
-            "status_label": "Insufficient Description - Low Confidence",
-            "reason": "Situation text is too short or empty to confirm incident details.",
+            "status_label": "Insufficient Description - Very Low Confidence",
+            "reason": "Enter specific incident details in Situation & Landmarks.",
         }
 
-    # Get model probability distribution
     model = bundle["model"]
     vectorizer = bundle["vectorizer"]
     classes = list(bundle["classes"])
@@ -345,33 +403,32 @@ def evaluate_prediction(
             if cls_name in probs_map:
                 probs_map[cls_name] = float(p)
 
-    kw_scores = _detect_keyword_categories(cleaned_text)
-    top_kw_cat = max(kw_scores, key=kw_scores.get) if kw_scores else None
+    kw_scores, top_kw_cat = _analyze_text_signal(cleaned_text)
     top_model_cat = max(probs_map, key=probs_map.get) if probs_map else cat
     model_prob_for_selected = probs_map.get(cat, 0.0)
     model_prob_for_kw = probs_map.get(top_kw_cat, 0.0) if top_kw_cat else 0.0
 
-    # Case 1: Clear text keywords exist AND contradict the selected Emergency Category
+    # Clear text signal points to a category that does NOT match the selected category
     if top_kw_cat is not None and top_kw_cat != cat:
-        # Very low confidence because the user selected one category while describing another
-        low_conf = round(max(0.08, min(0.24, 0.12 + 0.10 * model_prob_for_selected)), 2)
+        very_low_conf = round(max(0.08, min(0.20, 0.10 + 0.08 * model_prob_for_selected)), 2)
         return {
             "predicted_category": top_kw_cat,
             "effective_category": top_kw_cat,
             "target_agency": AGENCY_ROUTING[top_kw_cat],
-            "confidence": low_conf,
+            "confidence": very_low_conf,
             "mismatch": True,
             "low_confidence": True,
             "status_label": "Mismatch Detected - Very Low Confidence",
             "reason": (
-                f"Selected '{cat}', but description indicates '{top_kw_cat}'."
+                f"Selected '{cat}', but description matches '{top_kw_cat}'."
             ),
         }
 
-    # Case 2: Clear text keywords match the selected Emergency Category
+    # Clear text signal matches the selected category
     if top_kw_cat == cat:
+        strength_bonus = min(0.09, 0.03 * max(0, kw_scores.get(cat, 1) - 1))
         high_conf = round(
-            max(0.84, min(0.97, 0.84 + 0.13 * max(model_prob_for_selected, model_prob_for_kw))),
+            max(0.86, min(0.97, 0.86 + strength_bonus + 0.04 * max(model_prob_for_selected, model_prob_for_kw))),
             2,
         )
         return {
@@ -385,9 +442,9 @@ def evaluate_prediction(
             "reason": f"Description aligns directly with '{cat}'.",
         }
 
-    # Case 3: No explicit domain keywords found in description
-    if top_model_cat != cat and probs_map.get(top_model_cat, 0.0) >= 0.55:
-        low_conf = round(max(0.18, min(0.35, 1.0 - probs_map.get(top_model_cat, 0.5))), 2)
+    # No explicit domain keyword found; check model distribution
+    if top_model_cat != cat and probs_map.get(top_model_cat, 0.0) >= 0.50:
+        low_conf = round(max(0.12, min(0.25, 0.15 + 0.10 * model_prob_for_selected)), 2)
         return {
             "predicted_category": top_model_cat,
             "effective_category": top_model_cat,
@@ -396,22 +453,19 @@ def evaluate_prediction(
             "mismatch": True,
             "low_confidence": True,
             "status_label": "Possible Mismatch - Low Confidence",
-            "reason": (
-                f"Description leans toward '{top_model_cat}' rather than '{cat}'."
-            ),
+            "reason": f"Description appears closer to '{top_model_cat}' than '{cat}'.",
         }
 
-    # Ambiguous text with no clear keywords
-    ambiguous_conf = round(max(0.22, min(0.42, 0.25 + 0.15 * model_prob_for_selected)), 2)
+    low_conf = round(max(0.15, min(0.32, 0.18 + 0.12 * model_prob_for_selected)), 2)
     return {
         "predicted_category": cat,
         "effective_category": cat,
         "target_agency": AGENCY_ROUTING[cat],
-        "confidence": ambiguous_conf,
+        "confidence": low_conf,
         "mismatch": False,
         "low_confidence": True,
         "status_label": "Unverified Description - Low Confidence",
-        "reason": "Add specific incident details (e.g., fire, crash, robbery, flood/injury) to raise confidence.",
+        "reason": "Add clear incident keywords so routing confidence can be verified.",
     }
 
 
@@ -428,11 +482,10 @@ def main() -> None:
     if "state" not in st.session_state:
         st.session_state.state = "FCT" if "FCT" in geo_map else list(geo_map.keys())[0]
     if "category" not in st.session_state:
-        st.session_state.category = "Fire Outbreak"
+        st.session_state.category = "Flood / Medical Emergency"
     if "situation" not in st.session_state:
-        st.session_state.situation = "building is on fire"
+        st.session_state.situation = "someone is having heart attack"
 
-    # Sidebar navigation & NIN verification
     with st.sidebar:
         st.title(APP_TITLE)
         nav_page = st.radio(
