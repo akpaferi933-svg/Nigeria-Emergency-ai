@@ -1,4 +1,5 @@
 import math
+import pickle
 import re
 from datetime import datetime
 from pathlib import Path
@@ -10,328 +11,391 @@ from streamlit_geolocation import streamlit_geolocation
 
 st.set_page_config(
     page_title="Nigeria Emergency AI Dispatch",
-    page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+
+@st.cache_resource
+def load_emergency_model():
+    for candidate in ["emergency_model.pkl", "model.pkl", "mlp_emergency_model.pkl"]:
+        model_path = Path(candidate)
+        if model_path.exists():
+            try:
+                with open(model_path, "rb") as f:
+                    return pickle.load(f)
+            except Exception:
+                return None
+    return None
+
+
+EMERGENCY_MODEL = load_emergency_model()
+
+
+def _extract_estimator_and_vectorizer(bundle):
+    if bundle is None:
+        return None, None
+    if isinstance(bundle, dict):
+        clf = (
+            bundle.get("model")
+            or bundle.get("classifier")
+            or bundle.get("estimator")
+            or bundle.get("pipeline")
+        )
+        vec = bundle.get("vectorizer") or bundle.get("tfidf") or bundle.get("encoder")
+        return clf, vec
+    if isinstance(bundle, (tuple, list)) and len(bundle) >= 2:
+        first, second = bundle[0], bundle[1]
+        if hasattr(first, "transform") and hasattr(second, "predict"):
+            return second, first
+        if hasattr(first, "predict") and hasattr(second, "transform"):
+            return first, second
+    return bundle, None
+
+
+def _map_label_to_agency(label_str: str, fallback_text: str) -> str | None:
+    low = (label_str or "").lower()
+    if any(k in low for k in ["fire", "blaze", "smoke", "gas", "explosion"]):
+        return "Federal / State Fire Service & NEMA"
+    if any(k in low for k in ["accident", "crash", "collision", "frsc", "road", "highway"]):
+        return "Federal Road Safety Corps (FRSC) & NPF"
+    if any(k in low for k in ["kidnap", "bandit", "robbery", "gun", "attack", "armed", "security", "npf", "dss", "police"]):
+        return "Nigeria Police Force (NPF), DSS & Joint Task Force"
+    if any(k in low for k in ["flood", "collapse", "medical", "ambulance", "injury", "nema", "sema", "rescue"]):
+        return "NEMA / SEMA Emergency Medical & Rescue"
+
+    text = (fallback_text or "").lower()
+    if any(k in text for k in ["fire", "blaze", "burning", "smoke", "explosion", "gas"]):
+        return "Federal / State Fire Service & NEMA"
+    if any(k in text for k in ["accident", "crash", "collision", "highway", "road"]):
+        return "Federal Road Safety Corps (FRSC) & NPF"
+    if any(k in text for k in ["kidnap", "bandit", "robbery", "gun", "attack", "armed"]):
+        return "Nigeria Police Force (NPF), DSS & Joint Task Force"
+    if any(k in text for k in ["flood", "collapse", "medical", "ambulance", "injury"]):
+        return "NEMA / SEMA Emergency Medical & Rescue"
+    return None
+
+
+def predict_incident_with_model(description: str, selected_category: str = "") -> dict:
+    """Let the trained model predict what is happening from the incident report."""
+    cleaned = (description or "").strip()
+    if not cleaned:
+        return {
+            "ok": False,
+            "prediction": "Awaiting Report",
+            "confidence": None,
+            "summary": "Enter situation details for the model to analyze.",
+        }
+
+    clf, vec = _extract_estimator_and_vectorizer(EMERGENCY_MODEL)
+    if clf is None or not hasattr(clf, "predict"):
+        return {
+            "ok": False,
+            "prediction": selected_category or "Unclassified",
+            "confidence": None,
+            "summary": "Model artifact not loaded; using fallback routing.",
+        }
+
+    try:
+        features = vec.transform([cleaned]) if vec is not None and hasattr(vec, "transform") else [cleaned]
+        raw_pred = clf.predict(features)[0]
+        pred_label = str(raw_pred).strip()
+
+        confidence = None
+        if hasattr(clf, "predict_proba"):
+            proba = clf.predict_proba(features)[0]
+            confidence = float(max(proba))
+
+        conf_text = f" ({confidence:.0%} confidence)" if confidence is not None else ""
+        return {
+            "ok": True,
+            "prediction": pred_label,
+            "confidence": confidence,
+            "summary": f"Model Prediction: {pred_label}{conf_text}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "prediction": selected_category or "Model Error",
+            "confidence": None,
+            "summary": f"Model inference error: {exc}",
+        }
+
+
 st.markdown(
     """
-    <style>
-        .stApp {
-            background-color: #090d14;
-            color: #f8fafc;
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        }
-
-        header[data-testid="stHeader"] {
-            background: rgba(9, 13, 20, 0.88);
-            backdrop-filter: blur(8px);
-        }
-
-        section[data-testid="stSidebar"] {
-            background: linear-gradient(180deg, #070b12 0%, #0b111c 100%);
-            border-right: 1px solid rgba(148, 163, 184, 0.12);
-        }
-        section[data-testid="stSidebar"] * {
-            color: #e2e8f0;
-        }
-        section[data-testid="stSidebar"] input {
-            background-color: #111827 !important;
-            color: #f8fafc !important;
-            border: 1px solid rgba(148, 163, 184, 0.25) !important;
-            border-radius: 8px !important;
-        }
-
-        .brand-wrap {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 6px;
-        }
-        .brand-logo-box {
-            width: 56px;
-            height: 56px;
-            border-radius: 14px;
-            background: linear-gradient(135deg, rgba(0, 135, 81, 0.28), rgba(16, 185, 129, 0.10));
-            border: 1px solid rgba(34, 197, 94, 0.55);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-            box-shadow: 0 0 18px rgba(34, 197, 94, 0.22);
-        }
-        .brand-title {
-            font-size: 1.42rem;
-            font-weight: 800;
-            line-height: 1.12;
-            color: #ffffff;
-            margin: 0;
-        }
-        .brand-green {
-            color: #22c55e;
-        }
-        .brand-tagline {
-            font-size: 0.84rem;
-            color: #cbd5e1;
-            margin: 6px 0 14px 0;
-        }
-
-        .support-box {
-            background: #0f1726;
-            border: 1px solid rgba(56, 189, 248, 0.2);
-            border-radius: 12px;
-            padding: 12px 14px;
-            margin-top: 12px;
-        }
-        .support-sub {
-            font-size: 0.75rem;
-            color: #94a3b8;
-            font-weight: 600;
-        }
-        .support-num {
-            font-size: 1.5rem;
-            font-weight: 800;
-            color: #ffffff;
-            line-height: 1.15;
-        }
-
-        .topbar-card {
-            background: #0e1522;
-            border: 1px solid rgba(148, 163, 184, 0.12);
-            border-radius: 14px;
-            padding: 10px 16px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            margin-bottom: 14px;
-            flex-wrap: wrap;
-        }
-        .search-pill {
-            flex: 1;
-            min-width: 220px;
-            background: #151f32;
-            border: 1px solid rgba(148, 163, 184, 0.15);
-            border-radius: 999px;
-            padding: 8px 16px;
-            color: #94a3b8;
-            font-size: 0.88rem;
-        }
-        .topbar-right {
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            font-size: 0.86rem;
-        }
-        .online-status {
-            color: #22c55e;
-            font-weight: 700;
-        }
-        .bell-badge {
-            background: #ef4444;
-            color: #ffffff;
-            font-size: 0.7rem;
-            font-weight: 800;
-            padding: 2px 6px;
-            border-radius: 999px;
-            margin-left: 4px;
-        }
-
-        .kpi-row {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 14px;
-            margin-bottom: 14px;
-        }
-        @media (max-width: 900px) {
-            .kpi-row {
-                grid-template-columns: 1fr;
-            }
-        }
-        .kpi-card {
-            border-radius: 14px;
-            padding: 14px 18px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            border: 1px solid rgba(255, 255, 255, 0.08);
-        }
-        .kpi-red {
-            background: linear-gradient(135deg, #2a1016 0%, #141b29 100%);
-            border-color: rgba(239, 68, 68, 0.35);
-        }
-        .kpi-green {
-            background: linear-gradient(135deg, #0d261b 0%, #141b29 100%);
-            border-color: rgba(34, 197, 94, 0.35);
-        }
-        .kpi-blue {
-            background: linear-gradient(135deg, #101e36 0%, #141b29 100%);
-            border-color: rgba(59, 130, 246, 0.35);
-        }
-        .kpi-label {
-            font-size: 0.82rem;
-            color: #cbd5e1;
-            margin: 0;
-        }
-        .kpi-value {
-            font-size: 1.75rem;
-            font-weight: 800;
-            color: #ffffff;
-            margin: 2px 0 0 0;
-            line-height: 1.1;
-        }
-        .kpi-delta-up {
-            color: #4ade80;
-            font-size: 0.82rem;
-            font-weight: 700;
-        }
-        .kpi-delta-down {
-            color: #38bdf8;
-            font-size: 0.82rem;
-            font-weight: 700;
-        }
-
-        .panel-card {
-            background: #0e1522;
-            border: 1px solid rgba(148, 163, 184, 0.14);
-            border-radius: 14px;
-            padding: 14px 16px;
-            margin-bottom: 14px;
-        }
-        .panel-title {
-            font-size: 1rem;
-            font-weight: 700;
-            color: #ffffff;
-            margin: 0 0 8px 0;
-        }
-        .panel-sub {
-            font-size: 0.82rem;
-            color: #94a3b8;
-            margin: 0 0 10px 0;
-        }
-
-        .ambulance-visual-card {
-            background: linear-gradient(135deg, rgba(239, 68, 68, 0.16) 0%, rgba(15, 23, 42, 0.95) 65%, rgba(34, 197, 94, 0.14) 100%);
-            border: 1px solid rgba(239, 68, 68, 0.35);
-            border-radius: 12px;
-            padding: 18px 14px;
-            text-align: center;
-            margin-bottom: 10px;
-        }
-        .ambulance-emoji {
-            font-size: 3.1rem;
-            line-height: 1.1;
-            display: block;
-            margin-bottom: 6px;
-        }
-        .ambulance-tag {
-            display: inline-block;
-            background: rgba(239, 68, 68, 0.22);
-            color: #fca5a5;
-            border: 1px solid rgba(239, 68, 68, 0.45);
-            border-radius: 999px;
-            padding: 2px 10px;
-            font-size: 0.72rem;
-            font-weight: 700;
-            letter-spacing: 0.04em;
-        }
-
-        .ticket-card {
-            background: #0f172a;
-            border: 1px solid rgba(56, 189, 248, 0.25);
-            border-left: 4px solid #ef4444;
-            border-radius: 12px;
-            padding: 14px 16px;
-            margin-bottom: 12px;
-        }
-        .ticket-header {
-            font-size: 1.02rem;
-            font-weight: 800;
-            color: #ffffff;
-            margin-bottom: 6px;
-        }
-        .ticket-meta {
-            font-size: 0.85rem;
-            color: #cbd5e1;
-            line-height: 1.55;
-        }
-        .badge-verified {
-            background: rgba(34, 197, 94, 0.18);
-            color: #4ade80;
-            border: 1px solid rgba(34, 197, 94, 0.4);
-            padding: 2px 8px;
-            border-radius: 6px;
-            font-size: 0.75rem;
-            font-weight: 700;
-        }
-        .badge-flagged {
-            background: rgba(245, 158, 11, 0.18);
-            color: #fbbf24;
-            border: 1px solid rgba(245, 158, 11, 0.4);
-            padding: 2px 8px;
-            border-radius: 6px;
-            font-size: 0.75rem;
-            font-weight: 700;
-        }
-
-        .bottom-ai-banner {
-            background: linear-gradient(90deg, #062b1d 0%, #0b1628 55%, #071b26 100%);
-            border: 1px solid rgba(34, 197, 94, 0.28);
-            border-radius: 14px;
-            padding: 14px 20px;
-            margin-top: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 12px;
-        }
-        .banner-left {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-        .banner-ai-icon {
-            width: 42px;
-            height: 42px;
-            border-radius: 12px;
-            background: rgba(34, 197, 94, 0.16);
-            border: 1px solid rgba(34, 197, 94, 0.4);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.45rem;
-            flex-shrink: 0;
-        }
-        .banner-title {
-            font-size: 1.15rem;
-            font-weight: 800;
-            color: #ffffff;
-            margin: 0;
-        }
-        .banner-green {
-            color: #22c55e;
-        }
-        .banner-checks {
-            display: flex;
-            gap: 18px;
-            flex-wrap: wrap;
-            font-size: 0.86rem;
-            font-weight: 700;
-            color: #e2e8f0;
-        }
-
-        div.stButton > button[kind="primary"] {
-            background: linear-gradient(90deg, #dc2626 0%, #b91c1c 100%);
-            color: #ffffff;
-            border: none;
-            border-radius: 10px;
-            font-weight: 700;
-            padding: 0.65rem 1rem;
-        }
-    </style>
-    """,
+<style>
+.stApp {
+    background: linear-gradient(180deg, #070d19 0%, #0b1324 100%);
+    color: #f8fafc;
+}
+.brand-wrap {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+}
+.brand-logo-box {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.brand-title {
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1.15;
+    margin: 0;
+    color: #ffffff;
+}
+.brand-green {
+    color: #22c55e;
+}
+.brand-tagline {
+    font-size: 0.78rem;
+    color: #94a3b8;
+    margin: 0 0 12px 0;
+}
+.support-box {
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 12px;
+    padding: 12px;
+    text-align: center;
+    margin-top: 14px;
+}
+.support-sub {
+    font-size: 0.75rem;
+    color: #94a3b8;
+}
+.support-num {
+    font-size: 1.45rem;
+    font-weight: 900;
+    color: #ef4444;
+    margin: 2px 0;
+}
+.topbar-card {
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 14px;
+    padding: 12px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.search-pill {
+    background: rgba(30, 41, 59, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-size: 0.84rem;
+    color: #94a3b8;
+}
+.topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 0.85rem;
+}
+.online-status {
+    color: #4ade80;
+    font-weight: 700;
+}
+.bell-badge {
+    background: #ef4444;
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-size: 0.72rem;
+    font-weight: 800;
+}
+.kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-bottom: 16px;
+}
+.kpi-card {
+    background: rgba(15, 23, 42, 0.9);
+    border-radius: 14px;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.kpi-red {
+    border-left: 4px solid #ef4444;
+}
+.kpi-green {
+    border-left: 4px solid #22c55e;
+}
+.kpi-blue {
+    border-left: 4px solid #38bdf8;
+}
+.kpi-label {
+    font-size: 0.8rem;
+    color: #94a3b8;
+    margin: 0;
+}
+.kpi-value {
+    font-size: 1.5rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 2px 0 0 0;
+}
+.kpi-delta-up {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #4ade80;
+}
+.kpi-delta-down {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #38bdf8;
+}
+.panel-card {
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 14px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+}
+.panel-title {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 0 0 10px 0;
+}
+.panel-sub {
+    font-size: 0.82rem;
+    color: #94a3b8;
+}
+.ambulance-visual-card {
+    background: linear-gradient(135deg, rgba(239, 68, 68, 0.16) 0%, rgba(15, 23, 42, 0.95) 65%, rgba(59, 130, 246, 0.16) 100%);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    border-radius: 12px;
+    padding: 18px 14px;
+    text-align: center;
+    margin-bottom: 10px;
+}
+.ambulance-emoji {
+    font-size: 3.1rem;
+    line-height: 1.1;
+    display: block;
+    margin-bottom: 6px;
+}
+.ambulance-tag {
+    display: inline-block;
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+.ticket-card {
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-left: 4px solid #ef4444;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+}
+.ticket-header {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin-bottom: 6px;
+}
+.ticket-meta {
+    font-size: 0.85rem;
+    color: #cbd5e1;
+    line-height: 1.55;
+}
+.badge-verified {
+    background: rgba(34, 197, 94, 0.18);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.4);
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+.badge-flagged {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+.bottom-ai-banner {
+    background: linear-gradient(90deg, #062b1d 0%, #0b1628 55%, #071b26 100%);
+    border: 1px solid rgba(34, 197, 94, 0.28);
+    border-radius: 14px;
+    padding: 14px 20px;
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.banner-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.banner-ai-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.45rem;
+    flex-shrink: 0;
+}
+.banner-title {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 0;
+}
+.banner-green {
+    color: #22c55e;
+}
+.banner-checks {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #e2e8f0;
+}
+div.stButton > button[kind="primary"] {
+    background: linear-gradient(90deg, #dc2626 0%, #b91c1c 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    font-weight: 700;
+    padding: 0.65rem 1rem;
+}
+</style>
+""",
     unsafe_allow_html=True,
 )
 
@@ -474,16 +538,13 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def route_security_agency(incident_type: str, description: str) -> str:
-    text = f"{incident_type} {description}".lower()
-    if any(k in text for k in ["fire", "blaze", "burning", "smoke", "explosion", "gas"]):
-        return "Federal / State Fire Service & NEMA"
-    if any(k in text for k in ["accident", "crash", "collision", "highway", "road"]):
-        return "Federal Road Safety Corps (FRSC) & NPF"
-    if any(k in text for k in ["kidnap", "bandit", "robbery", "gun", "attack", "armed"]):
-        return "Nigeria Police Force (NPF), DSS & Joint Task Force"
-    if any(k in text for k in ["flood", "collapse", "medical", "ambulance", "injury"]):
-        return "NEMA / SEMA Emergency Medical & Rescue"
+def route_security_agency(incident_type: str, description: str, model_prediction: str | None = None) -> str:
+    """Route based on the model's prediction first, with keyword fallback if needed."""
+    candidates = [model_prediction or "", incident_type or "", description or ""]
+    for src in candidates:
+        mapped = _map_label_to_agency(src, f"{incident_type} {description}")
+        if mapped:
+            return mapped
     return "Nigeria Police Force (NPF) Command Dispatch"
 
 
@@ -603,7 +664,7 @@ def render_nigeria_map(selected_state: str, selected_lga: str, t_lat: float, t_l
     ]
     if gps_lat is not None and gps_lon is not None:
         map_points.append(
-            {"lat": gps_lat, "lon": gps_lon, "color": [59, 130, 246, 230], "radius": 14000, "name": "Device GPS"}
+            {"lat": gps_lat, "lon": gps_lon, "color": [59, 130, 246, 230], "radius": 14000, "name": "Device GPS Lock"}
         )
 
     st.pydeck_chart(
@@ -628,7 +689,7 @@ def render_nigeria_map(selected_state: str, selected_lga: str, t_lat: float, t_l
 def render_responder_feed_cards():
     reports = st.session_state.dispatched_reports
     if not reports:
-        st.info("No citizen SOS reports dispatched yet. Use 'Live Incidents (12)' to submit an emergency alert, or test with Demo NIN #1 / #2.")
+        st.info("No citizen SOS reports dispatched yet. Use 'Live Incidents (12)' to submit an emergency report.")
         return
 
     for idx, rep in enumerate(reports, start=1):
@@ -642,15 +703,17 @@ def render_responder_feed_cards():
             if rep.get("gps_lat") is not None and rep.get("gps_lon") is not None
             else "Not Locked"
         )
+        ai_verdict = rep.get("ai_summary", "Model Prediction Pending")
         st.markdown(
             f"""
             <div class="ticket-card">
-                <div class="ticket-header">INCIDENT #{idx}: {rep['type']} — {rep['lga']}, {rep['state']} {badge_html}</div>
+                <div class="ticket-header">INCIDENT #{idx}: {rep['type']} - {rep['lga']}, {rep['state']} &nbsp; {badge_html}</div>
                 <div class="ticket-meta">
-                    <strong>Timestamp:</strong> {rep['time']} &nbsp;|&nbsp; <strong>Status:</strong> {rep.get('status', 'DISPATCHED')}<br>
-                    <strong>Reporter Name:</strong> {rep['reporter']} &nbsp;|&nbsp; <strong>NIN:</strong> <code>{rep['nin']}</code><br>
+                    <strong>Timestamp:</strong> {rep['time']} &nbsp;|&nbsp; <strong>Status:</strong> {rep['status']}<br>
+                    <strong>Reporter Name:</strong> {rep['reporter']} &nbsp;|&nbsp; <strong>NIN:</strong> {rep['nin']}<br>
                     <strong>Target Agency:</strong> {rep['agency']}<br>
                     <strong>Device GPS:</strong> {gps_text} &nbsp;|&nbsp; <strong>Location Audit:</strong> {rep['audit_msg']}<br>
+                    <strong>AI Model Output:</strong> {ai_verdict}<br>
                     <strong>Situation Brief:</strong> {rep['description']}
                 </div>
             </div>
@@ -683,9 +746,9 @@ if "auto_route_enabled" not in st.session_state:
 geo_df = load_geo_master()
 states_list = get_states_list(geo_df)
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # Sidebar with Custom Nigerian Shield & Flag Crest SVG
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 with st.sidebar:
     st.markdown(
         """
@@ -760,9 +823,9 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # Top Header & 3 KPI Cards
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 active_count = 24 + len(st.session_state.dispatched_reports)
 resolved_count = 187
 
@@ -773,7 +836,7 @@ st.markdown(
         <div class="topbar-right">
             <span class="online-status">Online</span>
             <span>Alerts <span class="bell-badge">3</span></span>
-            <span><strong>Hamza</strong> <span style="color:#94a3b8;">Admin</span></span>
+            <span><strong>Hamzak</strong> <span style="color:#94a3b8;">Admin</span></span>
         </div>
     </div>
     """,
@@ -788,30 +851,30 @@ st.markdown(
                 <p class="kpi-label">Active Incidents</p>
                 <p class="kpi-value">{active_count}</p>
             </div>
-            <span class="kpi-delta-up">↑ +{2 + len(st.session_state.dispatched_reports)}</span>
+            <span class="kpi-delta-up">+{2 + len(st.session_state.dispatched_reports)}</span>
         </div>
         <div class="kpi-card kpi-green">
             <div>
                 <p class="kpi-label">Resolved Today</p>
                 <p class="kpi-value">{resolved_count}</p>
             </div>
-            <span class="kpi-delta-up">↑ +12</span>
+            <span class="kpi-delta-up">+12</span>
         </div>
         <div class="kpi-card kpi-blue">
             <div>
                 <p class="kpi-label">Response Time</p>
                 <p class="kpi-value">3.5 min</p>
             </div>
-            <span class="kpi-delta-down">↓ -0.8</span>
+            <span class="kpi-delta-down">-0.8</span>
         </div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # VIEW 1: DASHBOARD (National Command Overview)
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 if nav_section == "Dashboard":
     col_main, col_side = st.columns([1.65, 1.0], gap="medium")
 
@@ -852,7 +915,7 @@ if nav_section == "Dashboard":
             <div class="panel-card">
                 <p class="panel-title">Live Dispatch</p>
                 <div class="ambulance-visual-card">
-                    <span class="ambulance-emoji">🚑</span>
+                    <span class="ambulance-emoji">+</span>
                     <span class="ambulance-tag">EMERGENCY MEDICAL &amp; RESCUE UNIT</span>
                 </div>
                 <p style="font-size:1.05rem; font-weight:800; color:#ffffff; margin:0;">Accident Alert</p>
@@ -870,9 +933,9 @@ if nav_section == "Dashboard":
         render_responder_feed_cards()
         st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
-# VIEW 2: LIVE INCIDENTS (12) — Citizen SOS Intake, GPS Lock, Camera & Submit
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
+# VIEW 2: LIVE INCIDENTS (12) - Citizen SOS Intake, GPS Lock, Camera & Submit
+# ---------------------------------------------------------
 elif nav_section == "Live Incidents (12)":
     col_form, col_map = st.columns([1.15, 1.0], gap="medium")
 
@@ -881,8 +944,8 @@ elif nav_section == "Live Incidents (12)":
         st.caption("Lock your device GPS, verify NIN in the sidebar, capture live photo evidence, and dispatch.")
 
         geo_lock = streamlit_geolocation()
-        gps_lat = float(geo_lock["latitude"]) if isinstance(geo_lock, dict) and geo_lock.get("latitude") is not None else None
-        gps_lon = float(geo_lock["longitude"]) if isinstance(geo_lock, dict) and geo_lock.get("longitude") is not None else None
+        gps_lat = float(geo_lock["latitude"]) if isinstance(geo_lock, dict) and geo_lock.get("latitude") else None
+        gps_lon = float(geo_lock["longitude"]) if isinstance(geo_lock, dict) and geo_lock.get("longitude") else None
 
         if gps_lat is not None and gps_lon is not None:
             st.success(f"GPS Locked: {gps_lat:.5f}, {gps_lon:.5f}")
@@ -919,14 +982,19 @@ elif nav_section == "Live Incidents (12)":
             ],
         )
         evidence_photo = st.camera_input("Capture Live Incident Photo")
-        description = st.text_area("Situation & Landmarks", placeholder="Describe incident and nearby landmarks...", height=90)
+        description = st.text_area(
+            "Situation & Landmarks",
+            placeholder="Describe incident and nearby landmarks...",
+        )
 
+        live_ai = predict_incident_with_model(description, incident_type)
+        predicted_incident = live_ai["prediction"] if live_ai["ok"] else incident_type
         agency = (
-            route_security_agency(incident_type, description)
+            route_security_agency(incident_type, description, model_prediction=predicted_incident)
             if st.session_state.auto_route_enabled
             else "Manual Command Desk Assignment"
         )
-        st.info(f"Auto-Routing Target: **{agency}**")
+        st.info(f"**{live_ai['summary']}**  |  Auto-Routing Target: **{agency}**")
 
         if st.button("Dispatch Emergency Alert Now", type="primary", use_container_width=True):
             if not nin_info["is_valid"]:
@@ -934,14 +1002,21 @@ elif nav_section == "Live Incidents (12)":
             elif not description.strip():
                 st.error("Enter situation details before dispatching.")
             else:
+                ai_out = predict_incident_with_model(description, incident_type)
+                final_type = ai_out["prediction"] if ai_out["ok"] else incident_type
+                final_agency = (
+                    route_security_agency(final_type, description, model_prediction=ai_out["prediction"])
+                    if st.session_state.auto_route_enabled
+                    else "Manual Command Desk Assignment"
+                )
                 st.session_state.dispatched_reports.insert(
                     0,
                     {
                         "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                         "state": selected_state,
                         "lga": selected_lga,
-                        "type": incident_type,
-                        "agency": agency,
+                        "type": final_type,
+                        "agency": final_agency,
                         "nin": nin_info["nin"],
                         "nin_verified": nin_info["verified"],
                         "reporter": nin_info["full_name"] or "Unverified Citizen Reporter",
@@ -949,12 +1024,17 @@ elif nav_section == "Live Incidents (12)":
                         "gps_lat": gps_lat,
                         "gps_lon": gps_lon,
                         "audit_msg": audit["message"],
+                        "ai_prediction": ai_out["prediction"],
+                        "ai_summary": ai_out["summary"],
                         "description": description.strip(),
                         "photo": evidence_photo.getvalue() if evidence_photo is not None else None,
                         "status": "DISPATCHED TO AGENCY",
                     },
                 )
-                st.success(f"Emergency alert dispatched to {agency}. View full ticket in Dispatch Center.")
+                st.success(
+                    f"{ai_out['summary']} — dispatched to {final_agency}. "
+                    "View full ticket in Dispatch Center."
+                )
         st.markdown("</div>", unsafe_allow_html=True)
 
     with col_map:
@@ -963,18 +1043,18 @@ elif nav_section == "Live Incidents (12)":
         render_nigeria_map(selected_state, selected_lga, t_lat, t_lon, target_label, gps_lat, gps_lon)
         st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
-# VIEW 3: DISPATCH CENTER — Personnel & Responder Command Feed
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
+# VIEW 3: DISPATCH CENTER - Personnel & Responder Command Feed
+# ---------------------------------------------------------
 elif nav_section == "Dispatch Center":
     st.markdown('<div class="panel-card"><p class="panel-title">Personnel Dispatch & Responder Command Feed</p>', unsafe_allow_html=True)
-    st.caption("Full reporter identity, NIN verification status, GPS audit trail, target security agency, and live photo evidence.")
+    st.caption("Full reporter identity, NIN verification status, GPS audit trail, target security agency, and live photos.")
     render_responder_feed_cards()
     st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # VIEW 4: ANALYTICS
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 elif nav_section == "Analytics":
     st.markdown('<div class="panel-card"><p class="panel-title">National Incident Analytics</p>', unsafe_allow_html=True)
     c1, c2 = st.columns(2)
@@ -992,9 +1072,9 @@ elif nav_section == "Analytics":
         )
     st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # VIEW 5: REPORTS
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 elif nav_section == "Reports":
     st.markdown('<div class="panel-card"><p class="panel-title">Dispatched Incident Reports Log</p>', unsafe_allow_html=True)
     if not st.session_state.dispatched_reports:
@@ -1005,11 +1085,12 @@ elif nav_section == "Reports":
                 "Time": r["time"],
                 "State": r["state"],
                 "LGA": r["lga"],
-                "Category": r["type"],
+                "Model Prediction": r.get("ai_prediction", r["type"]),
                 "Agency": r["agency"],
                 "Reporter": r["reporter"],
                 "NIN": r["nin"],
                 "Verified": "Yes" if r["nin_verified"] else "Flagged",
+                "AI Output": r.get("ai_summary", ""),
                 "Status": r["status"],
                 "Details": r["description"],
             }
@@ -1018,9 +1099,9 @@ elif nav_section == "Reports":
         st.dataframe(pd.DataFrame(rows), use_container_width=True)
     st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # VIEW 6: SETTINGS
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 elif nav_section == "Settings":
     st.markdown('<div class="panel-card"><p class="panel-title">Command Center Settings</p>', unsafe_allow_html=True)
     st.session_state.auto_route_enabled = st.toggle(
@@ -1035,14 +1116,14 @@ elif nav_section == "Settings":
     st.success("Command settings active for this session.")
     st.markdown("</div>", unsafe_allow_html=True)
 
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 # Bottom Banner
-# ---------------------------------------------------------------------------
+# ---------------------------------------------------------
 st.markdown(
     """
     <div class="bottom-ai-banner">
         <div class="banner-left">
-            <div class="banner-ai-icon">🤖</div>
+            <div class="banner-ai-icon">AI</div>
             <p class="banner-title">Powered by AI • Built for a <span class="banner-green">Safer Nigeria</span></p>
         </div>
         <div class="banner-checks">
